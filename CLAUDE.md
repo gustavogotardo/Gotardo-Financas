@@ -53,7 +53,7 @@ make prod-backup
 
 Node >= 20, pnpm >= 9, Python >= 3.11 required. Copy `.env.example` to `.env` (repo root) before running `make infra-up`.
 
-The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` in `app.module.ts`) and the `@gotardo/db` scripts (`db:migrate`/`db:deploy`/`db:studio`, via `dotenv-cli`) load it explicitly because their cwd is `apps/api` / `packages/db`. Turborepo runs tasks in strict env mode (no `env`/`passThroughEnv` in `turbo.json`), so exporting variables in your shell does **not** reach `pnpm dev` — rely on the `.env` file. MinIO images come from `quay.io/minio/*` (they are no longer published on Docker Hub).
+The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` in `app.module.ts`) and the `@gotardo/db` scripts (`db:migrate`/`db:deploy`/`db:studio`, via `dotenv-cli`) load it explicitly because their cwd is `apps/api` / `packages/db`. Turborepo runs tasks in strict env mode (no `env`/`passThroughEnv` in `turbo.json`), so exporting variables in your shell does **not** reach `pnpm dev` — rely on the `.env` file. MinIO images come from `pgsty/silo` / `pgsty/mc` (Silo, the community fork of MinIO, AGPL-3.0), pinned by tag + digest in all compose files and `deploy/backup/Dockerfile` — the official `minio/*` images are gone from both Docker Hub and quay.io (401), and `dl.min.io` returns 410. Silo keeps the `MINIO_*` env vars, the `server` command and `/minio/health/live`; bump all four references together.
 
 ## Architecture
 
