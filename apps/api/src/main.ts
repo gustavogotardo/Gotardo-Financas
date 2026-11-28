@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { RequestHandler } from 'express';
 import { AppModule } from './app.module';
 
@@ -19,7 +20,10 @@ const requestLogger: RequestHandler = (req, res, next) => {
 };
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // A API fica atrás do Caddy: sem isso todo cliente teria o IP do proxy e
+  // dividiria o mesmo limite de tentativas (ThrottlingModule).
+  app.set('trust proxy', 1);
   app.enableShutdownHooks();
   app.setGlobalPrefix('api/v1');
   app.use(requestLogger);
