@@ -9,7 +9,7 @@ import {
 } from '@gotardo/db';
 import { PrismaService } from '../prisma/prisma.module';
 import { GoalsService } from '../goals/goals.service';
-import { AccountsService } from '../accounts/accounts.service';
+import { invoiceDates } from '../accounts/invoice-dates';
 import { EnvelopesService } from '../envelopes/envelopes.service';
 import { systemAuthUser } from '../common/auth-user';
 
@@ -31,7 +31,6 @@ export class NotificationsCheckerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly goalsService: GoalsService,
-    private readonly accountsService: AccountsService,
     private readonly envelopesService: EnvelopesService,
   ) {}
 
@@ -159,39 +158,33 @@ export class NotificationsCheckerService {
         billingDay: { not: null },
         dueDay: { not: null },
       },
-      select: { id: true, name: true, billingDay: true },
+      select: { id: true, name: true, billingDay: true, dueDay: true },
     });
     if (accounts.length === 0) {
       return;
     }
 
     const today = this.startOfUtcDay(now);
-    // AuthUser "de sistema": getInvoice só usa familyId para o escopo por tenant.
-    const pseudoUser = systemAuthUser(familyId);
     for (const account of accounts) {
-      let dueDate: Date;
-      try {
-        // O vencimento "atual" é o da fatura do ciclo mais recentemente
-        // fechado (não necessariamente a do mês corrente — se o dia de
-        // fechamento deste mês ainda não chegou, a fatura em aberto é a que
-        // fechou no mês anterior). Reaproveita exatamente a mesma semântica
-        // de fechamento/vencimento de getInvoice (E2.2), só resolvendo o
-        // período explicitamente em vez de usar o padrão "mês corrente", pra
-        // nunca divergir da data que "Ver fatura" mostraria para esse ciclo.
-        const billingDay = account.billingDay as number;
-        const closedThisMonth = today.getUTCDate() >= billingDay;
-        const closingMonth = new Date(
-          Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + (closedThisMonth ? 0 : -1), 1),
-        );
-        const period = this.monthPeriod(closingMonth);
-        const invoice = await this.accountsService.getInvoice(pseudoUser, account.id, period);
-        dueDate = new Date(invoice.dueDate);
-      } catch (error) {
-        this.logger.warn(`Falha ao calcular vencimento da fatura ${account.id}`, error);
-        continue;
-      }
-      const diffDays = Math.round((dueDate.getTime() - today.getTime()) / ONE_DAY_MS);
-      if (diffDays < 0 || diffDays > 3) {
+      // O aviso vale para o vencimento que cai de 0 a 3 dias a partir de hoje,
+      // mesmo que a fatura ainda não tenha fechado (fecha dia 8, vence dia 10:
+      // o aviso sai no dia 7). Só as faturas que fecham no mês anterior, neste
+      // ou no próximo podem vencer nessa janela; os vencimentos são mensais, então
+      // no máximo uma delas cai nela. As datas vêm de invoiceDates, a mesma regra
+      // de getInvoice, para nunca divergir do que "Ver fatura" mostra.
+      const billingDay = account.billingDay as number;
+      const dueDay = account.dueDay as number;
+      const dueDate = [-1, 0, 1]
+        .map(
+          (offset) =>
+            invoiceDates(today.getUTCFullYear(), today.getUTCMonth() + offset, billingDay, dueDay)
+              .dueDate,
+        )
+        .find((date) => {
+          const diffDays = Math.round((date.getTime() - today.getTime()) / ONE_DAY_MS);
+          return diffDays >= 0 && diffDays <= 3;
+        });
+      if (!dueDate) {
         continue;
       }
       const period = this.dayPeriod(dueDate);

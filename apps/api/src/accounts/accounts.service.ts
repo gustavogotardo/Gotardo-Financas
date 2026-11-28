@@ -16,6 +16,7 @@ import type { AuthUser } from '../common/auth-user';
 import type { AdjustBalanceDto } from './dto/adjust-balance.dto';
 import type { CreateAccountDto } from './dto/create-account.dto';
 import type { UpdateAccountDto } from './dto/update-account.dto';
+import { invoiceDates } from './invoice-dates';
 
 export type AccountRecord = Prisma.AccountGetPayload<true>;
 
@@ -177,8 +178,9 @@ export class AccountsService {
    *
    * Ciclo de faturamento: a fatura do mês M fecha no `billingDay` do mês M e contém
    * transações datadas do dia seguinte ao `billingDay` do mês M-1 até o `billingDay`
-   * do mês M, inclusive. O vencimento (`dueDate`) é sempre o `dueDay` do mês seguinte
-   * ao mês de fechamento.
+   * do mês M, inclusive. O vencimento (`dueDate`) é o primeiro `dueDay` depois do
+   * fechamento: no mês M se `dueDay > billingDay`, senão no mês M+1. Ver
+   * `invoiceDates`.
    */
   async getInvoice(user: AuthUser, accountId: string, period?: string): Promise<AccountInvoice> {
     const account = await this.prisma.account.findFirst({
@@ -200,11 +202,12 @@ export class AccountsService {
     const billingDay = account.billingDay;
     const dueDay = account.dueDay;
 
-    // Janela: (billingDay+1 do mês anterior, 00:00) até (billingDay do mês M, 23:59:59.999).
-    const windowStart = new Date(Date.UTC(year, monthIndex0 - 1, billingDay + 1, 0, 0, 0, 0));
-    const closingDate = new Date(Date.UTC(year, monthIndex0, billingDay, 23, 59, 59, 999));
-    // Vencimento: sempre o dueDay do mês seguinte ao mês de fechamento.
-    const dueDate = new Date(Date.UTC(year, monthIndex0 + 1, dueDay, 0, 0, 0, 0));
+    const { windowStart, closingDate, dueDate } = invoiceDates(
+      year,
+      monthIndex0,
+      billingDay,
+      dueDay,
+    );
 
     const transactions = await this.prisma.transaction.findMany({
       where: {

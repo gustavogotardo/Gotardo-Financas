@@ -376,53 +376,54 @@ describe('Notificações (e2e)', () => {
   });
 
   // A data de "hoje" é simulada (runChecks(now)), então o teste não depende do
-  // dia em que roda. Regra de getInvoice: a fatura que fecha no mês M vence no
-  // dueDay de M+1, e a fatura "atual" é a do último fechamento (hoje >= billingDay
-  // -> fechou este mês; senão, fechou no mês anterior e vence neste mês).
-  //
-  // O dia 28 usa um mês de 30 dias (abril) e também o fim de fevereiro: no dia
-  // 28 de um mês de 31 dias nenhum cartão válido (billingDay/dueDay de 1 a 28)
-  // vence em até 3 dias — todos já fecharam, e o vencimento mais próximo possível
-  // é o dia 1 do mês seguinte, a 4 dias.
-  //
-  // "Distante" (billingDay 1, dueDay 15): sempre fechou este mês e vence no dia
-  // 15 do mês seguinte, a 15 dias ou mais.
+  // dia em que roda. Regra de vencimento (getInvoice / invoiceDates): o
+  // vencimento é o primeiro dueDay depois do fechamento. dueDay > billingDay
+  // vence no mesmo mês do fechamento (fecha dia 3, vence dia 10); senão, no mês
+  // seguinte (fecha dia 25, vence dia 5). O aviso sai de 0 a 3 dias antes do
+  // vencimento, mesmo que a fatura ainda não tenha fechado.
   it.each([
-    { today: '2026-01-01', near: { billingDay: 2, dueDay: 3 }, due: '2026-01-03' },
-    { today: '2026-01-15', near: { billingDay: 16, dueDay: 17 }, due: '2026-01-17' },
-    { today: '2026-04-28', near: { billingDay: 10, dueDay: 1 }, due: '2026-05-01' },
-    { today: '2026-02-28', near: { billingDay: 20, dueDay: 2 }, due: '2026-03-02' },
-    { today: '2026-01-31', near: { billingDay: 25, dueDay: 1 }, due: '2026-02-01' },
+    // Vencimento no mesmo mês do fechamento.
+    { today: '2026-03-06', card: { billingDay: 3, dueDay: 10 }, due: null },
+    { today: '2026-03-07', card: { billingDay: 3, dueDay: 10 }, due: '2026-03-10' },
+    { today: '2026-03-10', card: { billingDay: 3, dueDay: 10 }, due: '2026-03-10' },
+    { today: '2026-03-11', card: { billingDay: 3, dueDay: 10 }, due: null },
+    { today: '2026-03-07', card: { billingDay: 8, dueDay: 10 }, due: '2026-03-10' },
+    { today: '2026-01-15', card: { billingDay: 10, dueDay: 17 }, due: '2026-01-17' },
+    { today: '2026-01-28', card: { billingDay: 5, dueDay: 28 }, due: '2026-01-28' },
+    { today: '2026-01-30', card: { billingDay: 1, dueDay: 2 }, due: '2026-02-02' },
+    // Vencimento no mês seguinte ao fechamento.
+    { today: '2026-03-01', card: { billingDay: 25, dueDay: 5 }, due: null },
+    { today: '2026-03-02', card: { billingDay: 25, dueDay: 5 }, due: '2026-03-05' },
+    { today: '2026-03-05', card: { billingDay: 25, dueDay: 5 }, due: '2026-03-05' },
+    { today: '2026-03-06', card: { billingDay: 25, dueDay: 5 }, due: null },
+    { today: '2026-03-08', card: { billingDay: 10, dueDay: 10 }, due: '2026-03-10' },
+    { today: '2026-01-01', card: { billingDay: 28, dueDay: 3 }, due: '2026-01-03' },
+    { today: '2026-01-31', card: { billingDay: 25, dueDay: 1 }, due: '2026-02-01' },
+    { today: '2026-12-29', card: { billingDay: 20, dueDay: 1 }, due: '2027-01-01' },
   ])(
-    'ACCOUNT_DUE em $today: dispara para o vencimento em $due e não para vencimentos distantes',
-    async ({ today, near, due }) => {
-      const { token } = await setupFamily(`account-due-${today}`);
-
-      const nearCard = await createCreditCard(token, 'Cartão próximo do vencimento');
-      const nearId = (nearCard.body as { id: string }).id;
-      await prisma.account.update({ where: { id: nearId }, data: near });
-
-      const farCard = await createCreditCard(token, 'Cartão distante do vencimento');
-      const farId = (farCard.body as { id: string }).id;
-      await prisma.account.update({ where: { id: farId }, data: { billingDay: 1, dueDay: 15 } });
+    'ACCOUNT_DUE em $today, cartão que fecha dia $card.billingDay e vence dia $card.dueDay: vencimento $due',
+    async ({ today, card, due }) => {
+      const { token } = await setupFamily(`account-due-${today}-${card.billingDay}-${card.dueDay}`);
+      const created = await createCreditCard(token, 'Cartão do teste');
+      const cardId = (created.body as { id: string }).id;
+      await prisma.account.update({ where: { id: cardId }, data: card });
 
       await checker.runChecks(new Date(`${today}T12:00:00Z`));
 
       const after = await listNotifications(token);
-      const notifications = after.body as NotificationResponse[];
-      const nearNotifications = notifications.filter(
-        (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(nearId),
+      const dueNotifications = (after.body as NotificationResponse[]).filter(
+        (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(cardId),
       );
-      const farNotifications = notifications.filter(
-        (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(farId),
-      );
+      if (due === null) {
+        expect(dueNotifications).toHaveLength(0);
+        return;
+      }
       const [year, month, day] = due.split('-');
-      expect(nearNotifications).toHaveLength(1);
-      expect(nearNotifications[0]?.dedupeKey).toBe(`ACCOUNT_DUE:${nearId}:${due}`);
-      expect(nearNotifications[0]?.severity).toBe('INFO');
-      expect(nearNotifications[0]?.message).toContain('Cartão próximo do vencimento');
-      expect(nearNotifications[0]?.message).toContain(`${day}/${month}/${year}`);
-      expect(farNotifications).toHaveLength(0);
+      expect(dueNotifications).toHaveLength(1);
+      expect(dueNotifications[0]?.dedupeKey).toBe(`ACCOUNT_DUE:${cardId}:${due}`);
+      expect(dueNotifications[0]?.severity).toBe('INFO');
+      expect(dueNotifications[0]?.message).toContain('Cartão do teste');
+      expect(dueNotifications[0]?.message).toContain(`${day}/${month}/${year}`);
     },
   );
 
