@@ -1,4 +1,4 @@
-# CI: lint, typecheck e testes em todo PR e push.
+# CI: lint, typecheck, build e testes em todo PR e em push na main.
 #
 # Os testes da API (incluindo os e2e em apps/api/src/e2e) só precisam do
 # Postgres da stack de teste (localhost:5433, credenciais do .env.test): os
@@ -10,9 +10,12 @@
 # `docker run` num passo.
 name: CI
 
+# Push só na main: numa branch com PR aberto, o pull_request já roda; com
+# `push` em todas as branches, cada push rodava o workflow duas vezes.
 on:
   pull_request:
   push:
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,7 +26,7 @@ permissions:
 
 jobs:
   node:
-    name: Node (lint, typecheck, testes da API)
+    name: Node (lint, typecheck, build, testes da API)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
@@ -56,6 +59,9 @@ jobs:
       - run: pnpm lint
 
       - run: pnpm typecheck
+
+      # Pega o que só o `next build` acusa (páginas, rotas, imports do servidor).
+      - run: pnpm build
 
       # Equivale ao `make test-db-setup`, que faz `docker exec` num container
       # pelo nome (não existe no Actions).
