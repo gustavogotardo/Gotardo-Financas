@@ -13,8 +13,12 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
  */
 export const GLOBAL_THROTTLE = { ttl: 60_000, limit: 600 };
 
+export const THROTTLE_MESSAGE = 'Muitas tentativas. Aguarde um minuto e tente de novo.';
+
 @Module({
-  imports: [ThrottlerModule.forRoot([GLOBAL_THROTTLE])],
+  imports: [
+    ThrottlerModule.forRoot({ throttlers: [GLOBAL_THROTTLE], errorMessage: THROTTLE_MESSAGE }),
+  ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class ThrottlingModule {}

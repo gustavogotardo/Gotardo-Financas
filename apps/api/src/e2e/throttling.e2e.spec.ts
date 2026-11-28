@@ -78,5 +78,8 @@ describe('Limite de tentativas (e2e)', () => {
 
     const blocked = await login();
     expect(blocked.status).toBe(429);
+    expect((blocked.body as { message?: string }).message).toBe(
+      'Muitas tentativas. Aguarde um minuto e tente de novo.',
+    );
   });
 });
