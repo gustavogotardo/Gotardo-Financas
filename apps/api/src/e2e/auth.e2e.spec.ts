@@ -131,7 +131,11 @@ describe('Auth e isolamento de tenant (e2e)', () => {
 
   it('login com senha errada retorna 401', async () => {
     const email = emailFor('owner-b');
-    await register('Owner B', email, `Família B ${suffix}`);
+    const reg = await register('Owner B', email, `Família B ${suffix}`);
+    // Registra a família para o afterAll apagar antes de qualquer expect: sem
+    // isso cada execução deixava uma família "owner-b" no banco de teste.
+    const meRes = await me((reg.body as TokensResponse).accessToken);
+    createdFamilies.push((meRes.body as MeResponse).familyId);
     const res = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
       .send({ email, password: 'senha-errada-xyz' });
