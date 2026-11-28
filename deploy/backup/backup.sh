@@ -10,6 +10,10 @@
 # Rotação por idade: diários com mais de BACKUP_KEEP_DAILY_DAYS dias (7) e
 # semanais com mais de BACKUP_KEEP_WEEKLY_DAYS dias (28) são apagados.
 #
+# Estado para o healthcheck (healthcheck.sh), em BACKUP_STATUS_DIR (/tmp):
+#   last-backup-ok       horário (epoch) do último backup bem-sucedido
+#   last-backup-failed   existe enquanto o último backup agendado tiver falhado
+#
 # Restauração: ver restore.sh e a seção "Backup e restauração" do README.
 set -euo pipefail
 
@@ -24,6 +28,7 @@ set -euo pipefail
 SCHEDULE_HOURS="${BACKUP_SCHEDULE_HOURS:-24}"
 KEEP_DAILY_DAYS="${BACKUP_KEEP_DAILY_DAYS:-7}"
 KEEP_WEEKLY_DAYS="${BACKUP_KEEP_WEEKLY_DAYS:-28}"
+STATUS_DIR="${BACKUP_STATUS_DIR:-/tmp}"
 
 run_backup() {
   TS="$(date +%Y%m%d-%H%M%S)"
@@ -51,6 +56,8 @@ run_backup() {
   mc rm --recursive --force --older-than "${KEEP_WEEKLY_DAYS}d" "local/${BUCKET}/db/weekly/" >/dev/null
 
   SIZE="$(wc -c < "$TMP" | tr -d ' ')"
+  date +%s > "${STATUS_DIR}/last-backup-ok"
+  rm -f "${STATUS_DIR}/last-backup-failed"
   echo "[backup] ok: db/daily/${FILE} (${SIZE} bytes)"
 }
 
@@ -66,7 +73,9 @@ while true; do
   # Cada backup roda num processo próprio: com set -e, uma falha encerra só
   # aquele backup (com a mensagem no log), não o agendador.
   if ! "$0" --once; then
-    echo "[backup] FALHOU às $(date '+%Y-%m-%d %H:%M:%S'); próxima tentativa em ${SCHEDULE_HOURS}h" >&2
+    WHEN="$(date '+%Y-%m-%d %H:%M:%S')"
+    echo "$WHEN" > "${STATUS_DIR}/last-backup-failed"
+    echo "[backup] FALHOU às ${WHEN}; próxima tentativa em ${SCHEDULE_HOURS}h" >&2
   fi
   sleep "$((SCHEDULE_HOURS * 3600))"
 done

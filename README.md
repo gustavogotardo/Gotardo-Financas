@@ -131,6 +131,14 @@ que `pg_restore --list` consegue lê-lo. Qualquer falha sai com código diferent
 de 0 (`make prod-backup`) ou aparece como `[backup] FALHOU` em `make prod-logs`,
 sem derrubar o agendador.
 
+O serviço `backup` tem healthcheck (`deploy/backup/healthcheck.sh`): fica
+`unhealthy` em `make prod-ps` / `docker ps` quando o último backup agendado
+falhou ou quando o último sucesso tem mais de `BACKUP_SCHEDULE_HOURS` + 2 horas.
+O motivo aparece em
+`docker inspect --format '{{json .State.Health}}' <container do backup>`. O
+primeiro backup roda quando o container sobe (`start_period` de 15 min). Um
+`make prod-backup` roda em outro container e não muda esse estado.
+
 > **Atenção:** os backups ainda ficam no mesmo servidor (e disco) do banco. A
 > cópia para fora da máquina está pendente de decisão. O bucket de documentos
 > (extratos importados) e o volume `ml-data` ainda não entram no backup.

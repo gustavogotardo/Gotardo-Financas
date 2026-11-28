@@ -184,6 +184,15 @@ services:
       BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_KEEP_DAILY_DAYS: ${BACKUP_KEEP_DAILY_DAYS:-7}
       BACKUP_KEEP_WEEKLY_DAYS: ${BACKUP_KEEP_WEEKLY_DAYS:-28}
+    # unhealthy se o último backup falhou ou se o último sucesso tem mais de
+    # BACKUP_SCHEDULE_HOURS + 2 h (deploy/backup/healthcheck.sh). O primeiro
+    # backup roda ao subir o container; start_period cobre a duração dele.
+    healthcheck:
+      test: ['CMD', '/healthcheck.sh']
+      interval: 1m
+      timeout: 10s
+      retries: 1
+      start_period: 15m
     depends_on:
       postgres:
         condition: service_healthy

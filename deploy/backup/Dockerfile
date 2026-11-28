@@ -10,6 +10,7 @@ COPY --from=mc /usr/bin/mc /usr/local/bin/mc
 
 COPY backup.sh /backup.sh
 COPY restore.sh /restore.sh
-RUN chmod +x /backup.sh /restore.sh
+COPY healthcheck.sh /healthcheck.sh
+RUN chmod +x /backup.sh /restore.sh /healthcheck.sh
 
 CMD ["/backup.sh"]
