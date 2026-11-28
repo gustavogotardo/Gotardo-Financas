@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, getTokens, setTokens, type AuthTokens, type MeResponse } from './api';
+import { clearApiCache } from './pwa-cache';
 
 type RegisterPayload = {
   name: string;
@@ -45,7 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     void bootstrap();
-    const onSessionExpired = () => setUser(null);
+    const onSessionExpired = () => {
+      setUser(null);
+      // Sessão encerrada sem logout explícito: os dados também saem do aparelho.
+      void clearApiCache();
+    };
     window.addEventListener('gotardo:session-expired', onSessionExpired);
     return () => {
       active = false;
@@ -105,12 +110,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     applyTokens(null);
+    await clearApiCache();
   }, [applyTokens]);
 
   return (
-    <AuthContext.Provider
-      value={{ user, loading, login, register, acceptInvitation, logout }}
-    >
+    <AuthContext.Provider value={{ user, loading, login, register, acceptInvitation, logout }}>
       {children}
     </AuthContext.Provider>
   );
