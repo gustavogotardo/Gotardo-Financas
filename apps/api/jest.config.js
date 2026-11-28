@@ -8,5 +8,9 @@ module.exports = {
   collectCoverageFrom: ['**/*.(t|j)s'],
   coverageDirectory: '../coverage',
   testEnvironment: 'node',
+  // Os e2e rodam contra Postgres/Redis/MinIO reais, com bcrypt e parse de PDF,
+  // em paralelo: os 5 s padrão do Jest estouram com a máquina carregada (e nos
+  // runners do CI). 30 s ainda pega um teste realmente travado.
+  testTimeout: 30_000,
   preset: 'ts-jest',
 };
