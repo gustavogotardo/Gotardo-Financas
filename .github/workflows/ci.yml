@@ -1,0 +1,87 @@
+# CI: lint, typecheck e testes em todo PR e push.
+#
+# Os testes da API (incluindo os e2e em apps/api/src/e2e) só precisam do
+# Postgres da stack de teste (localhost:5433, credenciais do .env.test): os
+# specs fixam a DATABASE_URL e não definem REDIS_URL nem MINIO_ENDPOINT, então
+# a fila de importação roda inline e o StorageService grava no disco local.
+# Quando os specs passarem a usar o Redis (6380) e o MinIO (9100) da stack de
+# teste (item 14 da revisão), acrescentar esses serviços aqui. O Silo precisa
+# de `server /data` como comando, o que `services:` não permite: suba-o com
+# `docker run` num passo.
+name: CI
+
+on:
+  pull_request:
+  push:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node (lint, typecheck, testes da API)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gotardo_test
+          POSTGRES_PASSWORD: gotardo_test
+          POSTGRES_DB: gotardo_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U gotardo_test -d gotardo_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sem `version`: usa o `packageManager` do package.json da raiz.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      # Equivale ao `make test-db-setup`, que faz `docker exec` num container
+      # pelo nome (não existe no Actions).
+      - name: Aplica as migrações no banco de teste
+        run: pnpm --filter @gotardo/db exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public
+
+      - run: pnpm test
+
+  python:
+    name: Python (ruff e pytest dos serviços)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesma versão das imagens de produção (services/ml/Dockerfile).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: astral-sh/setup-uv@v6
+
+      - run: make py-install
+
+      - run: make py-lint
+
+      - run: make py-test
