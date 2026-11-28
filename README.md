@@ -107,13 +107,61 @@ minio, api, web, ml e proxy HTTPS (Caddy) com backups automáticos de banco.
 cp .env.example .env        # defina DOMAIN e segredos/senhas fortes
 make prod-up                # build + start da stack (após `make infra-down`)
 make prod-logs              # acompanhar os logs
-make prod-backup            # backup manual (pg_dump → MinIO, diário automático)
+make prod-backup            # backup manual (ver "Backup e restauração" abaixo)
 ```
 
 - HTTPS automático via Let's Encrypt para o domínio em `DOMAIN`; para rede
   interna, adicione `tls internal` em `deploy/caddy/Caddyfile`.
 - Migrações aplicadas no start da API (`prisma migrate deploy`).
 - Logs com rotação (`10m` × 3 por serviço).
+
+### Backup e restauração
+
+O serviço `backup` (`deploy/backup/`) faz um `pg_dump -Fc` a cada
+`BACKUP_SCHEDULE_HOURS` horas (24 por padrão) e grava no bucket `gotardo-backups`
+do MinIO:
+
+- `db/daily/gotardo-AAAAMMDD-HHMMSS.dump`: todo backup, mantido por
+  `BACKUP_KEEP_DAILY_DAYS` dias (7);
+- `db/weekly/...`: cópia do backup feito no domingo, mantida por
+  `BACKUP_KEEP_WEEKLY_DAYS` dias (28).
+
+O backup só imprime `[backup] ok` depois de conferir que o arquivo não está vazio e
+que `pg_restore --list` consegue lê-lo. Qualquer falha sai com código diferente
+de 0 (`make prod-backup`) ou aparece como `[backup] FALHOU` em `make prod-logs`,
+sem derrubar o agendador.
+
+> **Atenção:** os backups ainda ficam no mesmo servidor (e disco) do banco. A
+> cópia para fora da máquina está pendente de decisão. O bucket de documentos
+> (extratos importados) e o volume `ml-data` ainda não entram no backup.
+
+```sh
+make prod-backup                                  # backup manual agora
+make prod-backup-list                             # lista os backups guardados
+make prod-restore BACKUP=latest                   # restaura o diário mais recente
+make prod-restore BACKUP=db/daily/gotardo-20261128-030000.dump   # um específico
+```
+
+Passo a passo de uma restauração:
+
+1. `make prod-backup-list` e escolha o arquivo (ou use `latest`).
+2. Se o banco atual ainda tiver algo de valor, faça antes um `make prod-backup`:
+   a restauração **apaga e recria** os objetos do banco
+   (`pg_restore --clean --if-exists`).
+3. `make prod-restore BACKUP=...`. O alvo para `api` e `web`, roda
+   `/restore.sh` no container de backup e sobe os dois de novo.
+4. Confira: `make prod-logs` (a API sobe e `prisma migrate deploy` não tem
+   migração pendente, ou aplica só as mais novas que o backup), entre no app e
+   veja contas e transações.
+
+Para restaurar num servidor novo: `make prod-up`, espere o `minio-init`
+terminar, copie os dumps para `gotardo-backups/db/daily/` (com `mc cp`) e siga
+o passo 3. Backups feitos antes desta versão ficaram em `gotardo/backups/db/`
+(`.dump.gz`, um dump `-Fc` passado por `gzip`): descompacte com `gunzip` antes
+de usar `pg_restore`.
+
+O procedimento foi testado em 28/11/2026: backup do banco de dev, restauração num
+Postgres 16 vazio e API subindo sobre ele com login e dados da família.
 
 Backlog pós-ALFA (E1.1 a E1.6) concluído desde então — ver "Estado atual" acima.
 Pendente: OCR de comprovantes escaneados (Fase E4, adiada, prioridade P3).

@@ -2,7 +2,7 @@ PY := uv run
 PATH := $(HOME)/.local/bin:$(PATH)
 export PATH
 
-.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup
+.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup prod-backup-list prod-restore
 
 help:
 	@echo "Gotardo Finanças — monorepo"
@@ -44,6 +44,8 @@ help:
 	@echo "  prod-logs     acompanha os logs da stack"
 	@echo "  prod-ps       status dos serviços de produção"
 	@echo "  prod-backup   executa um backup manual (pg_dump → MinIO)"
+	@echo "  prod-backup-list  lista os backups guardados no MinIO"
+	@echo "  prod-restore  restaura um backup (BACKUP=latest ou db/daily/<arquivo>.dump)"
 
 install:
 	pnpm install
@@ -153,3 +155,14 @@ prod-ps:
 
 prod-backup:
 	$(PROD_COMPOSE) run --rm backup /backup.sh --once
+
+prod-backup-list:
+	$(PROD_COMPOSE) run --rm backup /restore.sh --list
+
+# Para a API e a web (ninguém gravando durante a restauração), restaura e sobe de novo.
+# Uso: make prod-restore BACKUP=latest  |  make prod-restore BACKUP=db/daily/gotardo-....dump
+prod-restore:
+	@test -n "$(BACKUP)" || { echo "uso: make prod-restore BACKUP=latest|db/daily/<arquivo>.dump"; exit 2; }
+	$(PROD_COMPOSE) stop api web
+	$(PROD_COMPOSE) run --rm backup /restore.sh $(if $(filter latest,$(BACKUP)),--latest,$(BACKUP))
+	$(PROD_COMPOSE) start api web

@@ -179,8 +179,11 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gotardo}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?defina MINIO_ROOT_PASSWORD no .env}
-      BUCKET: ${MINIO_BUCKET:-gotardo}
+      # Bucket próprio, criado pelo minio-init (antes ia para gotardo/backups/db/).
+      BUCKET: gotardo-backups
       BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
+      BACKUP_KEEP_DAILY_DAYS: ${BACKUP_KEEP_DAILY_DAYS:-7}
+      BACKUP_KEEP_WEEKLY_DAYS: ${BACKUP_KEEP_WEEKLY_DAYS:-28}
     depends_on:
       postgres:
         condition: service_healthy
