@@ -14,6 +14,14 @@ import { Badge, Button, Card, ErrorBox, Field, Input, Select } from '@/component
 
 const PAYMENT_METHODS = ['PIX', 'BOLETO', 'CREDIT_CARD', 'DEBIT_CARD', 'TRANSFER', 'CASH', 'OTHER'];
 
+// Saldo inicial e ajuste de saldo (criados pelas rotas de conta): não são
+// receita nem despesa, então não recebem nem aplicam sugestão de categoria.
+const isAdjustment = (tx: TransactionRecord): boolean => tx.source === 'ADJUSTMENT';
+
+/** Sugestão de categoria que ainda pode ser aplicada a esta linha. */
+const pendingSuggestion = (tx: TransactionRecord) =>
+  !tx.category && !isAdjustment(tx) ? tx.suggestedCategory : null;
+
 // Sentinelas do formulário de edição em massa: precisam ser distintas de um
 // id/valor real e de "" (que já significa "sem categoria"/"sem método" no
 // formulário de uma única transação), para dar pra distinguir "não alterar
@@ -184,9 +192,7 @@ export function TransactionsSection({
   }
 
   async function applySuggestions(items: TransactionRecord[]) {
-    const targets = items.filter(
-      (tx) => selected.has(tx.id) && !tx.category && tx.suggestedCategory,
-    );
+    const targets = items.filter((tx) => selected.has(tx.id) && pendingSuggestion(tx));
     if (targets.length === 0) return;
     setBulkBusy(true);
     setError(null);
@@ -194,7 +200,7 @@ export function TransactionsSection({
       for (const tx of targets) {
         await apiFetch(`/api/v1/transactions/${tx.id}`, {
           method: 'PATCH',
-          body: JSON.stringify({ categoryId: tx.suggestedCategory!.id }),
+          body: JSON.stringify({ categoryId: pendingSuggestion(tx)!.id }),
         });
       }
       setSelected(new Set());
@@ -329,8 +335,7 @@ export function TransactionsSection({
             isActive &&
             group.items.some((tx) => selected.has(tx.id) && tx.status === 'PENDING');
           const canApplySuggestions =
-            isActive &&
-            group.items.some((tx) => selected.has(tx.id) && !tx.category && tx.suggestedCategory);
+            isActive && group.items.some((tx) => selected.has(tx.id) && pendingSuggestion(tx));
           const allSelected =
             isActive && group.items.length > 0 && group.items.every((tx) => selected.has(tx.id));
 
@@ -494,9 +499,9 @@ export function TransactionsSection({
                           <td>
                             {tx.category ? (
                               tx.category.name
-                            ) : tx.suggestedCategory ? (
+                            ) : pendingSuggestion(tx) ? (
                               <span className="suggestion">
-                                Sugerido: {tx.suggestedCategory.name}
+                                Sugerido: {pendingSuggestion(tx)?.name}
                               </span>
                             ) : (
                               '—'
@@ -513,6 +518,11 @@ export function TransactionsSection({
                           </td>
                           <td>
                             <Badge tone={statusTone(tx.status)}>{statusLabel(tx.status)}</Badge>
+                            {isAdjustment(tx) ? (
+                              <span title="Saldo inicial ou ajuste de saldo: muda o saldo da conta, mas fica fora dos relatórios">
+                                <Badge tone="neutral">Ajuste</Badge>
+                              </span>
+                            ) : null}
                             {anomalyById.has(tx.id) ? (
                               <span title={anomalyById.get(tx.id)?.reason ?? undefined}>
                                 <Badge tone="danger">Anomalia</Badge>

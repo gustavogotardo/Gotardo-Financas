@@ -66,6 +66,8 @@ export type TransactionRecord = {
   amount: string;
   type: string;
   status: string;
+  /** MANUAL, IMPORT, RECURRING, OCR ou ADJUSTMENT (saldo inicial / ajuste de saldo). */
+  source: string;
   paymentMethod: string | null;
   account: { id: string; name: string } | null;
   category: { id: string; name: string; parentId: string | null } | null;
