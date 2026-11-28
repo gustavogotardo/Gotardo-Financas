@@ -279,10 +279,9 @@ família na web, categorização e detecção de anomalias via ML, e PWA
 ### Ambiente de teste (alfa on-prem)
 
 - **URL**: `http://<ip-do-servidor>/` (stack `compose.prod.yaml` / `make prod-up-local`).
-- **Usuário**: `alfa@example.com`
-- **Senha**: `SenhaForte123!`
-- Conta criada com papel `OWNER` e dados de demonstração (2 contas, categorias e
-  transações de agosto) para testar dashboard, relatórios e formulários.
+- **Acesso**: conta de demonstração com papel `OWNER` e dados de demonstração (2 contas,
+  categorias e transações de agosto) para testar dashboard, relatórios e formulários. As
+  credenciais não ficam no repositório: peça ao responsável pelo servidor.
 
 ## 5. Decisões de produto (registro)
 
