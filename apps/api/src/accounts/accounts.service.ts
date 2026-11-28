@@ -1,7 +1,19 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { AccountType, Prisma, TransactionStatus } from '@gotardo/db';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  AccountType,
+  Prisma,
+  TransactionSource,
+  TransactionStatus,
+  TransactionType,
+} from '@gotardo/db';
 import { PrismaService } from '../prisma/prisma.module';
 import type { AuthUser } from '../common/auth-user';
+import type { AdjustBalanceDto } from './dto/adjust-balance.dto';
 import type { CreateAccountDto } from './dto/create-account.dto';
 import type { UpdateAccountDto } from './dto/update-account.dto';
 
@@ -46,19 +58,84 @@ export class AccountsService {
     });
   }
 
+  /**
+   * Cria a conta e, se `openingBalance` vier diferente de zero, a transação
+   * "Saldo inicial" (source ADJUSTMENT) no mesmo $transaction: a conta nunca
+   * fica criada sem o saldo que deveria ter.
+   */
   create(user: AuthUser, dto: CreateAccountDto): Promise<AccountRecord> {
-    return this.prisma.account.create({
-      data: {
-        name: dto.name,
-        type: dto.type,
-        institution: dto.institution,
-        currency: dto.currency,
-        creditLimit: dto.creditLimit,
-        billingDay: dto.billingDay,
-        dueDay: dto.dueDay,
-        familyId: user.familyId,
-      },
+    const opening = new Prisma.Decimal(dto.openingBalance ?? 0);
+    return this.prisma.$transaction(async (tx) => {
+      const account = await tx.account.create({
+        data: {
+          name: dto.name,
+          type: dto.type,
+          institution: dto.institution,
+          currency: dto.currency,
+          creditLimit: dto.creditLimit,
+          billingDay: dto.billingDay,
+          dueDay: dto.dueDay,
+          familyId: user.familyId,
+          balance: opening,
+        },
+      });
+      if (!opening.isZero()) {
+        await tx.transaction.create({
+          data: this.adjustmentData(user, account.id, opening, 'Saldo inicial'),
+        });
+      }
+      return account;
     });
+  }
+
+  /**
+   * Leva o saldo da conta para `dto.balance` lançando a diferença como
+   * "Ajuste de saldo" (source ADJUSTMENT), calculada aqui no servidor a partir
+   * do saldo atual. Trava otimista sobre o saldo lido: se outra operação mudou o
+   * saldo entre a leitura e a gravação, 409 e nada é gravado (sem ela, dois
+   * ajustes simultâneos somariam a mesma diferença duas vezes).
+   */
+  async adjustBalance(user: AuthUser, id: string, dto: AdjustBalanceDto): Promise<AccountRecord> {
+    const account = await this.getById(user, id);
+    const target = new Prisma.Decimal(dto.balance);
+    const delta = target.minus(account.balance);
+    if (delta.isZero()) {
+      return account;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const res = await tx.account.updateMany({
+        where: { id, familyId: user.familyId, deletedAt: null, balance: account.balance },
+        data: { balance: target },
+      });
+      if (res.count === 0) {
+        throw new ConflictException(
+          'O saldo da conta mudou enquanto o ajuste era salvo. Recarregue e tente de novo.',
+        );
+      }
+      await tx.transaction.create({
+        data: this.adjustmentData(user, id, delta, 'Ajuste de saldo'),
+      });
+      return tx.account.findFirstOrThrow({ where: { id, familyId: user.familyId } });
+    });
+  }
+
+  /** Transação confirmada que move o saldo em `signedAmount` (INCOME se positivo). */
+  private adjustmentData(
+    user: AuthUser,
+    accountId: string,
+    signedAmount: Prisma.Decimal,
+    description: string,
+  ): Prisma.TransactionUncheckedCreateInput {
+    return {
+      familyId: user.familyId,
+      accountId,
+      description,
+      amount: signedAmount.abs(),
+      type: signedAmount.isNegative() ? TransactionType.EXPENSE : TransactionType.INCOME,
+      status: TransactionStatus.CONFIRMED,
+      source: TransactionSource.ADJUSTMENT,
+      date: new Date(),
+    };
   }
 
   async getById(user: AuthUser, id: string): Promise<AccountRecord> {

@@ -152,6 +152,8 @@ export type CreateAccountInput = {
   creditLimit?: number;
   billingDay?: number;
   dueDay?: number;
+  /** Só na criação. Vira a transação "Saldo inicial" (source ADJUSTMENT). */
+  openingBalance?: number;
 };
 
 export type CreateCategoryInput = {

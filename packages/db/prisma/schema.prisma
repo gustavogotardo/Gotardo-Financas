@@ -46,6 +46,9 @@ enum TransactionSource {
   IMPORT
   RECURRING
   OCR
+  /// Saldo inicial e ajuste de saldo: mudam Account.balance, mas não são receita nem
+  /// despesa (ficam fora de relatórios, indicadores, anomalias e sugestão de categoria).
+  ADJUSTMENT
 }
 
 enum RecurrenceFrequency {

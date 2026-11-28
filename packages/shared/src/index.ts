@@ -16,6 +16,8 @@ export enum TransactionSource {
   IMPORT = 'IMPORT',
   RECURRING = 'RECURRING',
   OCR = 'OCR',
+  /** Saldo inicial e ajuste de saldo: mudam o saldo da conta, mas ficam fora dos relatórios. */
+  ADJUSTMENT = 'ADJUSTMENT',
 }
 
 export enum AccountType {

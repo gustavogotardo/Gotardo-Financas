@@ -49,9 +49,11 @@ export class TransactionsService {
       dto.incomeSourceId,
       dto.memberId,
     );
-    const suggestedCategoryId = dto.categoryId
-      ? undefined
-      : await this.suggester.suggest(user.familyId, dto.description);
+    // Ajuste de saldo não é gasto nem receita: não recebe sugestão de categoria.
+    const suggestedCategoryId =
+      dto.categoryId || dto.source === TransactionSource.ADJUSTMENT
+        ? undefined
+        : await this.suggester.suggest(user.familyId, dto.description);
 
     if (dto.installments && dto.installments >= 2) {
       if (Math.floor(Math.round(dto.amount * 100) / dto.installments) < 1) {

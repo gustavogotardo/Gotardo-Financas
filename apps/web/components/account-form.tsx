@@ -35,43 +35,28 @@ export function AccountForm({ account, onDone, onCancel }: Props) {
     try {
       if (isEdit && !account) return;
       const accountId = account?.id ?? '';
-      const saved = await apiFetch<{ id: string }>(
-        isEdit ? `/api/v1/accounts/${accountId}` : '/api/v1/accounts',
-        {
-          method: isEdit ? 'PATCH' : 'POST',
-          body: JSON.stringify({
-            name: form.name,
-            type: form.type,
-            ...(form.institution ? { institution: form.institution } : {}),
-            ...(form.type === 'CREDIT_CARD' && form.creditLimit
-              ? { creditLimit: form.creditLimit }
-              : {}),
-            ...(form.type === 'CREDIT_CARD' && form.billingDay
-              ? { billingDay: form.billingDay }
-              : {}),
-            ...(form.type === 'CREDIT_CARD' && form.dueDay ? { dueDay: form.dueDay } : {}),
-          }),
-        },
-      );
-      // Não há campo de saldo na conta em si — o saldo é sempre a soma das
-      // transações confirmadas (ver balanceDelta() na API). Para dar à conta
-      // nova o saldo que ela já tinha no banco antes de existir aqui, lança
-      // uma transação de ajuste confirmada, pelo mesmo caminho que qualquer
-      // outra transação usa.
+      // O saldo inicial vai junto na criação: a API cria a conta e a transação
+      // "Saldo inicial" (source ADJUSTMENT, fora dos relatórios) no mesmo
+      // $transaction.
       const openingValue = Number(openingBalance.replace(',', '.'));
-      if (!isEdit && openingValue) {
-        await apiFetch('/api/v1/transactions', {
-          method: 'POST',
-          body: JSON.stringify({
-            description: 'Saldo inicial',
-            amount: Math.abs(openingValue),
-            type: openingValue >= 0 ? 'INCOME' : 'EXPENSE',
-            status: 'CONFIRMED',
-            accountId: saved.id,
-            date: new Date().toISOString(),
-          }),
-        });
-      }
+      await apiFetch(isEdit ? `/api/v1/accounts/${accountId}` : '/api/v1/accounts', {
+        method: isEdit ? 'PATCH' : 'POST',
+        body: JSON.stringify({
+          name: form.name,
+          type: form.type,
+          ...(form.institution ? { institution: form.institution } : {}),
+          ...(form.type === 'CREDIT_CARD' && form.creditLimit
+            ? { creditLimit: form.creditLimit }
+            : {}),
+          ...(form.type === 'CREDIT_CARD' && form.billingDay
+            ? { billingDay: form.billingDay }
+            : {}),
+          ...(form.type === 'CREDIT_CARD' && form.dueDay ? { dueDay: form.dueDay } : {}),
+          ...(!isEdit && Number.isFinite(openingValue) && openingValue !== 0
+            ? { openingBalance: openingValue }
+            : {}),
+        }),
+      });
       await onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao salvar a conta.');

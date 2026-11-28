@@ -695,7 +695,7 @@ Transaction
 ├── amount: Decimal(12,2)
 ├── type: TransactionType (INCOME/EXPENSE/TRANSFER)
 ├── status: TransactionStatus (PENDING/CONFIRMED/REJECTED/REVIEW)
-├── source: TransactionSource (MANUAL/IMPORT/RECURRING/OCR)
+├── source: TransactionSource (MANUAL/IMPORT/RECURRING/OCR/ADJUSTMENT)
 ├── externalId: String?
 ├── paymentMethod: PaymentMethod?
 ├── installments: Int?              [NOVO]
@@ -894,7 +894,7 @@ FinancialGoal ── FinancialGoalAllocation (1:N)
 - `AccountType`: CHECKING, SAVINGS, INVESTMENT, CASH
 - `TransactionType`: INCOME, EXPENSE, TRANSFER
 - `TransactionStatus`: PENDING, CONFIRMED, REJECTED, REVIEW
-- `TransactionSource`: MANUAL, IMPORT, RECURRING, OCR
+- `TransactionSource`: MANUAL, IMPORT, RECURRING, OCR, ADJUSTMENT (saldo inicial e ajuste de saldo: mudam o saldo da conta, mas ficam fora dos relatórios, indicadores, anomalias e sugestão de categoria)
 - `RecurrenceFrequency`: DAILY, WEEKLY, MONTHLY, YEARLY
 - `DocumentStatus`: PENDING, PROCESSED, FAILED
 - `PaymentMethod`: PIX, BOLETO, CREDIT_CARD, DEBIT_CARD, TRANSFER, CASH, OTHER
@@ -1639,8 +1639,9 @@ Load Balancer
 | Método | Endpoint | Descrição | Auth | Papel |
 |---|---|---|---|---|
 | GET | `/accounts` | Listar contas | Sim | Qualquer |
-| POST | `/accounts` | Criar conta | Sim | OWNER/ADMIN |
+| POST | `/accounts` | Criar conta (com `openingBalance` opcional, lançado como "Saldo inicial") | Sim | OWNER/ADMIN |
 | GET | `/accounts/:id` | Detalhe da conta | Sim | Qualquer |
+| POST | `/accounts/:id/balance-adjustment` | Leva o saldo a `balance`, lançando a diferença como "Ajuste de saldo" | Sim | OWNER/ADMIN |
 | PATCH | `/accounts/:id` | Editar conta | Sim | OWNER/ADMIN |
 | DELETE | `/accounts/:id` | Excluir conta | Sim | OWNER/ADMIN |
 

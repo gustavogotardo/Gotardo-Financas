@@ -4,6 +4,7 @@ import {
   GoalStatus,
   PaymentMethod,
   Prisma,
+  TransactionSource,
   TransactionStatus,
   TransactionType,
 } from '@gotardo/db';
@@ -152,6 +153,19 @@ const TREND_EPSILON = 0.5;
 const ACTIVE_ACCOUNT_WHERE: Prisma.AccountWhereInput = { isArchived: false, deletedAt: null };
 const ACTIVE_ACCOUNT_SQL = Prisma.sql`a."isArchived" = false AND a."deletedAt" IS NULL`;
 
+/**
+ * Saldo inicial e ajuste de saldo (source ADJUSTMENT) mudam o saldo da conta, mas
+ * não são receita nem despesa: ficam fora do fluxo de caixa, das categorias, dos
+ * envelopes, das formas de pagamento, das anomalias, dos indicadores de saúde e da
+ * projeção. O saldo das contas (que os inclui) continua valendo onde é usado, e o
+ * extrato por conta (`accountStatement`) os mantém para fechar com o saldo.
+ * As duas formas (Prisma e SQL) precisam ficar em sync.
+ */
+const REPORTABLE_WHERE: Prisma.TransactionWhereInput = {
+  source: { not: TransactionSource.ADJUSTMENT },
+};
+const REPORTABLE_SQL = Prisma.sql`t.source <> 'ADJUSTMENT'`;
+
 @Injectable()
 export class ReportsService {
   constructor(
@@ -172,6 +186,7 @@ export class ReportsService {
         WHERE t."familyId" = ${user.familyId}
           AND t."deletedAt" IS NULL
           AND t.status = 'CONFIRMED'
+          AND ${REPORTABLE_SQL}
           AND ${ACTIVE_ACCOUNT_SQL}
           ${from ? Prisma.sql`AND t.date >= ${from}` : Prisma.empty}
           ${to ? Prisma.sql`AND t.date <= ${to}` : Prisma.empty}
@@ -256,10 +271,11 @@ export class ReportsService {
                COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS income,
                COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS expense,
                COUNT(*)::int AS count
-        FROM "Transaction"
+        FROM "Transaction" t
         WHERE "familyId" = ${user.familyId}
           AND "deletedAt" IS NULL
           AND status = 'CONFIRMED'
+          AND ${REPORTABLE_SQL}
           ${from ? Prisma.sql`AND date >= ${from}` : Prisma.empty}
           ${to ? Prisma.sql`AND date <= ${to}` : Prisma.empty}
         GROUP BY "paymentMethod"
@@ -376,6 +392,7 @@ export class ReportsService {
         familyId: user.familyId,
         deletedAt: null,
         status: CONFIRMED,
+        ...REPORTABLE_WHERE,
         ...this.dateFilter(from, to),
       },
       orderBy: { date: 'asc' },
@@ -442,6 +459,7 @@ export class ReportsService {
           WHERE t."familyId" = ${user.familyId}
             AND t."deletedAt" IS NULL
             AND t.status = 'CONFIRMED'
+            AND ${REPORTABLE_SQL}
             AND t.date >= ${windowStart}
             AND t.date < ${windowEnd}
             AND ${ACTIVE_ACCOUNT_SQL}
@@ -512,12 +530,13 @@ export class ReportsService {
       familyId: user.familyId,
       deletedAt: null,
       status: CONFIRMED,
+      ...REPORTABLE_WHERE,
       type: TransactionType.EXPENSE,
       date: { gte: currentMonthStart, lt: currentMonthEnd },
     };
 
-    const [essentialExpenseAgg, fixedExpenseAgg, incomeSourceGroups, debtsList] =
-      await Promise.all([
+    const [essentialExpenseAgg, fixedExpenseAgg, incomeSourceGroups, debtsList] = await Promise.all(
+      [
         // Gasto Essencial/Total (§27.1): soma das despesas do mês corrente cuja
         // categoria está marcada como essencial. Transações sem categoria, ou com
         // categoria não-essencial, não entram nessa soma (mas entram no total).
@@ -540,6 +559,7 @@ export class ReportsService {
             familyId: user.familyId,
             deletedAt: null,
             status: CONFIRMED,
+            ...REPORTABLE_WHERE,
             type: TransactionType.INCOME,
             incomeSourceId: { not: null },
             date: { gte: currentMonthStart, lt: currentMonthEnd },
@@ -550,7 +570,8 @@ export class ReportsService {
         // recalcular o saldo devedor aqui — mantém uma única fonte de verdade
         // para "quanto ainda falta pagar" de cada dívida.
         this.debts.list(user),
-      ]);
+      ],
+    );
 
     const byMonth = new Map(rows.map((row) => [row.month, row]));
     const currentRow = byMonth.get(this.monthKey(currentMonthStart));
@@ -846,6 +867,7 @@ export class ReportsService {
       deletedAt: null,
       type: TransactionType.EXPENSE,
       status: CONFIRMED,
+      ...REPORTABLE_WHERE,
       ...this.dateFilter(from, to),
     };
   }
