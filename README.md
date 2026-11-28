@@ -15,7 +15,9 @@ apps/
   api/          API backend (NestJS) — domínio financeiro, importação, orçamento
   web/          Aplicação web (Next.js, PWA-first)
 packages/
+  db/           Schema Prisma, migrations e client gerado (@gotardo/db)
   shared/       Tipos e contratos compartilhados (envelopes, enums, modelos)
+deploy/         Caddy (proxy HTTPS) e imagem de backup/restauração
 services/
   ml/           Serviço Python (FastAPI) — ML de categorização e anomalias (P1)
   ocr/          Serviço Python (FastAPI) — OCR local (ADIADO, prioridade P3)
@@ -24,13 +26,14 @@ services/
 ## Stack
 
 - **Gerenciador**: pnpm (workspaces) + Turborepo
-- **Backend**: NestJS (Node/TypeScript), REST + OpenAPI
+- **Backend**: NestJS (Node/TypeScript), REST em `/api/v1` (sem OpenAPI/Swagger por enquanto)
 - **Frontend**: Next.js + TypeScript
 - **Serviços Python**: FastAPI, gerenciados com uv
-- **Fila/async**: Redis + BullMQ (Redis provisionado; BullMQ na E0.7)
+- **Fila/async**: Redis + BullMQ (processamento das importações de extrato)
 - **Banco**: PostgreSQL 16 + Prisma (`packages/db`)
-- **Documentos**: MinIO, S3-compatível (provisionado; integração na fase de importação)
-- **Deploy**: servidor físico (on-prem), Docker Compose (próxima etapa)
+- **Documentos**: MinIO, S3-compatível (imagem Silo, o fork comunitário), arquivos de extrato importados e backups
+- **Deploy**: servidor físico (on-prem), Docker Compose (`compose.prod.yaml`), Caddy com HTTPS
+- **CI**: GitHub Actions (`.github/workflows/ci.yml`): lint, typecheck, testes da API e dos serviços Python
 
 ## Requisitos
 
@@ -62,10 +65,11 @@ pnpm --filter @gotardo/db db:migrate   # nova migration de desenvolvimento
 pnpm --filter @gotardo/db db:deploy    # aplica migrations (prod)
 pnpm --filter @gotardo/db db:studio    # Prisma Studio
 
-# testes de integração da API (exige as duas stacks + banco gotardo_test)
-make infra-up        # stack de dev (os e2e usam o Redis/MinIO dela)
+# testes de integração da API (e2e em apps/api/src/e2e, rodam no `pnpm test`)
+# Só precisam do Postgres da stack de teste: os specs não definem REDIS_URL nem
+# MINIO_ENDPOINT, então a fila roda inline e os arquivos vão para o disco local.
 make test-up         # stack de testes (postgres :5433, redis :6380, minio :9100)
-make test-db-setup   # cria o banco de teste e aplica migrations
+make test-db-setup   # cria o banco gotardo_test e aplica migrations
 
 # validações Python
 make py-test
@@ -85,18 +89,37 @@ pnpm format
 
 ## Estado atual
 
-**Marco BETA concluído** (fases E0.1 a E1.6 — ver [docs/planejamento.md](docs/planejamento.md)
-e [docs/especificacao-tecnica.md](docs/especificacao-tecnica.md) §23 para o detalhamento
-por fase): fundação do monorepo, infraestrutura de dev via Docker Compose, schema Prisma
-completo, autenticação com isolamento por tenant, CRUD de contas/categorias/transações/
-envelopes, relatórios (fluxo de caixa, gastos por categoria/envelope, extrato de conta),
-deploy on-prem em produção (marco ALFA, abaixo), dashboard por forma de pagamento,
-importação de extratos (OFX/CSV) com fila BullMQ e MinIO, categorização automática e
-detecção de anomalias via serviço de ML (`services/ml`), painel de família (convites,
-papéis) e PWA instalável.
+Fases E0 (fundação, marco ALFA) e E1 (marco BETA) concluídas, e a maior parte das
+fases E2 a E4 entregue. Detalhe por épico em [docs/planejamento.md](docs/planejamento.md)
+e no §23 de [docs/especificacao-tecnica.md](docs/especificacao-tecnica.md).
 
-**Próxima fase: E2 — Enrichment**, iniciando pelo Épico E2.1 (importação XLSX). Ver
-§30 de `docs/especificacao-tecnica.md` para os próximos passos completos.
+- **Base (E0/E1)**: monorepo, autenticação com isolamento por família (tenant), contas,
+  categorias, transações, envelopes, relatórios (fluxo de caixa, categorias, envelopes,
+  formas de pagamento, extrato), painel da família (convites e papéis), PWA instalável
+  com modo offline, deploy on-prem.
+- **Importação**: extratos OFX, CSV e XLSX, e PDF do Itaú (só PDF com texto embutido),
+  com fila BullMQ, arquivo no MinIO e revisão antes de confirmar. Categorização
+  automática e detecção de anomalias pelo serviço de ML (`services/ml`), opcional.
+- **Cartões (E2.2)**: cartão de crédito com fatura (fechamento e vencimento) e
+  compras parceladas.
+- **Dashboard v2 (E2.3)**: seções componentizadas e gráficos (Recharts).
+- **Metas e alertas (E3.1/E3.2)**: metas financeiras com viabilidade e progresso
+  (`/metas`); notificações periódicas (orçamento estourado, meta em risco, fatura
+  perto do vencimento, importação pendente) com preferências por usuário.
+- **Saúde financeira (E3.3)**: 7 indicadores, incluindo os que dependem de fontes de
+  renda, dívidas e da classificação essencial/fixo das categorias.
+- **Projeção de saldo (E4.2)**: motor de projeção com cenários e gráfico no dashboard.
+- **Outros**: transação atribuída a um membro da família, edição em massa de
+  transações, saldo inicial na criação da conta e ajuste de saldo.
+- **Revisão de 28/11/2026**: limite de tentativas no login, service worker corrigido,
+  trava contra saldo aplicado duas vezes, backup conferido com restauração e
+  healthcheck, CI no GitHub Actions.
+
+**Próximos passos**: os itens restantes da revisão de 28/11/2026 (paginação de
+transações, migração do Next 14, refresh token em cookie, exclusão de dados pela LGPD,
+imagens Docker, testes) e os épicos em aberto: E2.4 (relatórios mensal/anual e
+exportação CSV), E2.5 (testes de frontend), E4.1 (OCR, prioridade P3) e E4.3
+(simulador). Ver §30 de `docs/especificacao-tecnica.md`.
 
 ## Deploy on-prem (E0.12 — marco ALFA)
 

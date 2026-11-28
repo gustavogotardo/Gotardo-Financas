@@ -2137,31 +2137,35 @@ O usuário pode configurar:
 | E1.5 PWA | Concluído | Manifest, SW, offline |
 | E1.6 Wrap-up | Concluído | Docs, deploy prod |
 
-### Fase E2 — Enrichment (PRÓXIMA)
+Situação em 28/11/2026: E2.1 a E2.3, E3.1 a E3.3 e E4.2 concluídos; E2.4, E2.5, E4.1
+e E4.3 em aberto. Além do roadmap, já entraram fontes de renda e dívidas (para os
+indicadores de saúde), o PDF do Itaú na importação e a transação atribuída a um membro.
 
-| Marco | Objetivo | Funcionalidades |
-|---|---|---|
-| E2.1 XLSX | Importação Excel | Parser SheetJS, testes com bancos reais |
-| E2.2 Cartões | Cartão de crédito | AccountType CREDIT_CARD, faturas, parcelamentos |
-| E2.3 Dashboard v2 | Refactor do dashboard | Componentização, React Query, gráficos reais |
-| E2.4 Relatórios v2 | Relatórios avançados | Mensal, anual, exportação CSV |
-| E2.5 Testes frontend | Cobertura de testes | Jest + Testing Library |
+### Fase E2 — Enrichment
+
+| Marco | Status | Objetivo | Funcionalidades |
+|---|---|---|---|
+| E2.1 XLSX | Concluído | Importação Excel | Parser de planilhas; depois, PDF do Itaú (texto embutido) |
+| E2.2 Cartões | Concluído | Cartão de crédito | AccountType CREDIT_CARD, faturas, parcelamentos |
+| E2.3 Dashboard v2 | Concluído | Refactor do dashboard | Componentização e gráficos (Recharts); sem React Query, segue com `apiFetch` |
+| E2.4 Relatórios v2 | Em aberto | Relatórios avançados | Mensal, anual, exportação CSV |
+| E2.5 Testes frontend | Em aberto | Cobertura de testes | Jest + Testing Library |
 
 ### Fase E3 — Metas e Alertas
 
-| Marco | Objetivo | Funcionalidades |
-|---|---|---|
-| E3.1 Metas | Objetivos financeiros | CRUD, progresso, viabilidade |
-| E3.2 Alertas | Notificações inteligentes | Tipos, preferências, agrupamento |
-| E3.3 Dashboard saúde | Indicadores | Taxa poupança, reserva, comprometimento |
+| Marco | Status | Objetivo | Funcionalidades |
+|---|---|---|---|
+| E3.1 Metas | Concluído | Objetivos financeiros | CRUD, progresso, viabilidade, página `/metas` |
+| E3.2 Alertas | Concluído | Notificações | 4 dos 7 tipos, preferências por usuário, sino no dashboard |
+| E3.3 Dashboard saúde | Concluído | Indicadores | 7 indicadores, com fontes de renda, dívidas e categorias essencial/fixo |
 
 ### Fase E4 — Inteligência
 
-| Marco | Objetivo | Funcionalidades |
-|---|---|---|
-| E4.1 OCR básico | PDFs e imagens | PaddleOCR, extração de campos |
-| E4.2 Projeções | Projeção de saldo | Motor de projeção, cenários |
-| E4.3 Simulador | Simulação de cenários | Perguntas em linguagem natural |
+| Marco | Status | Objetivo | Funcionalidades |
+|---|---|---|---|
+| E4.1 OCR básico | Em aberto (P3) | PDFs e imagens | PaddleOCR, extração de campos |
+| E4.2 Projeções | Concluído | Projeção de saldo | Motor de projeção, cenários, gráfico no dashboard |
+| E4.3 Simulador | Em aberto | Simulação de cenários | Perguntas em linguagem natural |
 
 ### Fase E5 — Excelência
 
@@ -2178,6 +2182,12 @@ O usuário pode configurar:
 ## 24. Plano de Desenvolvimento
 
 ### 24.1 Épicos e Tarefas
+
+> Os cinco épicos abaixo (E2.1, E2.2, E2.3, E3.1 e E3.2) estão concluídos; as tabelas
+> ficam como registro do plano. Diferenças em relação ao plano: o E2.3 não adotou React
+> Query/SWR (os dados vêm de `apiFetch`); o E3.2 entregou o sino de notificações com
+> preferências, sem página própria de notificações; e os "Testes unitários" do E3.1 são
+> e2e contra Postgres real (`apps/api/src/e2e/goals.e2e.spec.ts`).
 
 #### Épico E2.1 — Importação XLSX
 
@@ -2643,43 +2653,35 @@ Retorna para o usuário
 
 ### N. Próximos Passos
 
-1. **Priorizar E2.1 (XLSX)** — maior impacto com menor esforço
-2. **Iniciar E2.2 (Cartões)** — essencial para uso real
-3. **Componentizar Dashboard** — reduzir dívida técnica
-4. **Criar testes de integração** — cobrir fluxos críticos
-5. **Documentar API com Swagger** — OpenAPI já habilitado
+Os quatro primeiros passos desta lista original (E2.1, E2.2, componentizar o dashboard e
+testes de integração) foram feitos. A documentação da API com Swagger não: o
+`@nestjs/swagger` não está instalado. Lista atual na seção 30.
 
 ---
 
 ## 30. Próximos Passos
 
-### Ação Imediata (esta semana)
+Atualizado em 28/11/2026, depois da revisão do projeto daquela data.
 
-1. Revisar esta especificação com stakeholders
-2. Validar decisões marcadas como "DECISÃO A VALIDAR"
-3. Priorizar Épico E2.1 (XLSX) para implementação
-4. Criar issues no GitHub para cada tarefa do backlog
+### Agora
 
-### Curto Prazo (2-4 semanas)
+1. Terminar os itens da revisão de 28/11/2026: saldo inicial e ajustes fora dos
+   relatórios, período e paginação em `GET /transactions`, migração do Next 14 para o
+   15 ou 16 (com React 19), refresh token em cookie `httpOnly` com detecção de reuso.
+2. Cópia do backup para fora do servidor (destino a definir) e backup do bucket de
+   documentos.
 
-1. Implementar E2.1 (Importação XLSX)
-2. Implementar E2.2 (Cartões de Crédito)
-3. Iniciar refatoração do Dashboard (E2.3)
-4. Criar suite de testes de integração
+### Curto Prazo
 
-### Médio Prazo (1-3 meses)
+1. E2.5 (testes de frontend) e testes de ponta a ponta com Playwright.
+2. E2.4 (relatórios mensal/anual e exportação CSV).
+3. Exclusão de dados da família (LGPD) e limpeza de tokens vencidos.
 
-1. E3.1 (Metas e Objetivos)
-2. E3.2 (Alertas)
-3. E2.4 (Relatórios v2)
-4. E2.5 (Testes frontend)
+### Médio e Longo Prazo
 
-### Longo Prazo (3-6 meses)
-
-1. E4.1 (OCR básico)
-2. E4.2 (Projeções)
-3. E4.3 (Simulador)
-4. E5.x (Excelência)
+1. E4.1 (OCR básico, P3).
+2. E4.3 (Simulador).
+3. E5.x (Excelência).
 
 ---
 
@@ -2691,5 +2693,5 @@ Retorna para o usuário
 ---
 
 *Documento gerado em Agosto 2026. Versão 1.0.*
-*Próxima revisão: após conclusão do Épico E2.1.*
+*Próxima revisão: após a conclusão dos itens da revisão de 28/11/2026.*
 

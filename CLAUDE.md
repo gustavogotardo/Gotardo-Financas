@@ -34,11 +34,12 @@ pnpm --filter @gotardo/db db:migrate   # new dev migration
 pnpm --filter @gotardo/db db:deploy    # apply migrations (prod)
 pnpm --filter @gotardo/db db:studio
 
-# API e2e tests need TWO stacks + a gotardo_test database
-make infra-up          # dev stack (compose.dev.yaml: postgres :5432, redis :6379, minio :9000) — e2e specs fall back to its Redis/MinIO
+# API e2e tests only need the test stack's Postgres + a gotardo_test database
 make test-up           # test stack (compose.test.yaml: postgres :5433, redis :6380, minio :9100) — required before test-db-setup
 make test-db-setup     # creates gotardo_test db on the test postgres and applies migrations (execs into gotardo-test-postgres-1)
-# then: pnpm --filter @gotardo/api test  (src/e2e/*.e2e.spec.ts run via the same jest config)
+# then: pnpm --filter @gotardo/api test  (src/e2e/*.e2e.spec.ts run via the same jest config, testTimeout 30s)
+# The specs hard-code DATABASE_URL (:5433) and set neither REDIS_URL nor MINIO_ENDPOINT, so the import
+# queue runs inline and StorageService writes to the local disk — the dev stack (make infra-up) is not needed.
 
 # Python services (services/ml, services/ocr — managed with uv)
 make py-install
@@ -48,8 +49,13 @@ make py-lint
 # production (on-prem, Docker Compose) — see Makefile for full target list
 make prod-up
 make prod-logs
-make prod-backup
+make prod-ps                      # the backup service's health shows here (unhealthy = last backup failed or too old)
+make prod-backup                  # one backup now (deploy/backup/backup.sh --once)
+make prod-backup-list
+make prod-restore BACKUP=latest   # stops api/web, pg_restore --clean, starts them again (README "Backup e restauração")
 ```
+
+CI: `.github/workflows/ci.yml` runs on every PR/push — `pnpm install --frozen-lockfile`, lint, typecheck, `prisma migrate deploy` + `pnpm test` against a Postgres service on :5433 (credentials from `.env.test`), and `make py-install py-lint py-test` on Python 3.11. When specs start using Redis/MinIO, add them to the workflow (Silo needs `server /data`, so it can't be a `services:` entry).
 
 Node >= 20, pnpm >= 9, Python >= 3.11 required. Copy `.env.example` to `.env` (repo root) before running `make infra-up`.
 
@@ -65,14 +71,16 @@ The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` 
 - `services/ml` — FastAPI service for category-suggestion and anomaly detection (rule-based, see `app/rules.py`). Optional: the API only calls it if `ML_URL` is set.
 - `services/ocr` — FastAPI skeleton, deferred feature (P3), health endpoint only.
 - `apps/api/src/family` — family (tenant) settings, member roles, and invitations (token-based, `randomToken`, 7-day expiry). `apps/web/app/familia` is its UI.
+- Other API domain modules: `goals` (financial goals, UI at `apps/web/app/metas`), `notifications` (periodic checker + API), `debts`, `income-sources`, `reports` (cash flow, categories, envelopes, payment methods, anomalies, health indicators, balance projection, account statement).
+- `deploy/` — Caddy config (only service exposed to the network) and the backup image (`backup.sh`, `restore.sh`, `healthcheck.sh`).
 
 Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, so workspace-local commands generally still need `@gotardo/db` and `@gotardo/shared` built first (`pnpm build` at the root handles this; running `pnpm --filter @gotardo/api dev` alone assumes those are already built).
 
 ### Multi-tenancy: everything hangs off `Family`
-`Family` is the tenant. Every domain model (`Account`, `Category`, `Envelope`, `Transaction`, `Document`, `RecurringRule`, `Invitation`) has a `familyId` and a `@@index([familyId])`. There is **no row-level security at the DB layer** — isolation is enforced entirely in the NestJS service layer: every Prisma query is manually scoped with `where: { familyId: user.familyId, ... }`, and single-record lookups use `findFirst({ where: { id, familyId, ... } })` (not `findUnique`) so a request for another family's record 404s instead of leaking existence. When adding a new resource, follow this exact pattern — see `apps/api/src/accounts/accounts.service.ts` as the reference implementation. e2e tests (`apps/api/src/e2e/*.e2e.spec.ts`) specifically assert cross-tenant access returns 404.
+`Family` is the tenant. Every domain model (`Account`, `Category`, `Envelope`, `Transaction`, `Document`, `RecurringRule`, `Invitation`, `IncomeSource`, `FinancialGoal`, `Debt`, `Notification`, plus `User`) has a `familyId` and a `@@index([familyId])`; child rows (`EnvelopeAllocation`, `FinancialGoalAllocation`, `DebtPayment`) are scoped through their parent. There is **no row-level security at the DB layer** — isolation is enforced entirely in the NestJS service layer: every Prisma query is manually scoped with `where: { familyId: user.familyId, ... }`, and single-record lookups use `findFirst({ where: { id, familyId, ... } })` (not `findUnique`) so a request for another family's record 404s instead of leaking existence. When adding a new resource, follow this exact pattern — see `apps/api/src/accounts/accounts.service.ts` as the reference implementation. e2e tests (`apps/api/src/e2e/*.e2e.spec.ts`) specifically assert cross-tenant access returns 404.
 
 ### Auth & authorization
-- Global guards (`apps/api/src/app.module.ts`): `JwtAuthGuard` (Passport JWT) runs first for every route, `RolesGuard` second.
+- Global guards (`apps/api/src/app.module.ts`): `JwtAuthGuard` (Passport JWT) runs first for every route, `RolesGuard` second. `ThrottlingModule` (`common/throttling.module.ts`) registers `ThrottlerGuard` globally too: 600 req/min per IP everywhere (the dashboard fires ~15 calls per load), stricter `@Throttle` limits on the `auth` routes (5–10/min), Portuguese 429 message. `main.ts` sets `trust proxy 1` because Caddy is the only hop in front of the API — keep it that way or the client IP becomes spoofable/shared. Only `e2e/throttling.e2e.spec.ts` imports `ThrottlingModule`; the other specs build their own module without it.
 - Routes are protected by default; opt out with `@Public()` (see `common/decorators/public.decorator.ts`) — used for register/login/refresh and health checks.
 - `@CurrentUser()` injects the decoded `AuthUser` (`common/auth-user.ts`), which carries `familyId` and `role` — services take this as their first argument instead of re-deriving tenant/role from the request.
 - Role gating uses `@Roles(FamilyRole.OWNER, FamilyRole.ADMIN)` on controller methods; `FamilyRole` is `OWNER > ADMIN > MEMBER > VIEWER`. Convention across the app: OWNER/ADMIN can write, MEMBER/VIEWER are read-only, all four can read.
@@ -84,19 +92,24 @@ Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, 
 - Prisma `Decimal` fields (money) are serialized as strings across the API boundary and in `packages/shared`/`apps/web` types — don't switch these to `number`.
 
 ### Imports & ML integration
-- `apps/api/src/imports` parses uploaded OFX/CSV/XLSX bank statements, plus Itaú's PDF statement specifically (`parsers/pdf-itau.ts`, via `pdf2json` — text-embedded PDFs only, one parser per bank, no other bank supported yet) (`ALLOWED_EXTENSIONS`, 5MB cap) into `Document` + `Transaction(source: IMPORT, status: REVIEW/PENDING)` records, using BullMQ (`Queue`/`Worker`, backed by Redis) for async processing and MinIO (`storage.service.ts`) for the raw file.
+- `apps/api/src/imports` parses uploaded OFX/CSV/XLSX bank statements, plus Itaú's PDF statement specifically (`parsers/pdf-itau.ts`, via `pdf2json` — text-embedded PDFs only, one parser per bank, no other bank supported yet) (`ALLOWED_EXTENSIONS`, 5MB cap) into `Document` + `Transaction(source: IMPORT, status: REVIEW/PENDING)` records, using BullMQ (`Queue`/`Worker`, backed by Redis) for async processing and MinIO (`storage.service.ts`) for the raw file. Both are optional: without `REDIS_URL` the import is processed inline, and without `MINIO_ENDPOINT` the file goes to a local temp folder (this is what the e2e specs exercise).
 - `MlClient` (`apps/api/src/ml/ml.client.ts`) calls the Python `services/ml` FastAPI service over HTTP for category suggestions and anomaly flags. It is soft-fail by design: unset `ML_URL`, network errors, timeouts, or non-2xx responses all degrade to "no suggestion" rather than throwing — never make this a hard dependency when touching import/categorization code.
 - `Transaction.suggestedCategoryId` (ML's guess) is separate from `Transaction.categoryId` (confirmed); a suggestion never auto-writes the confirmed category.
 
 ### Domain state machines worth knowing
 - `Transaction.status`: `PENDING → CONFIRMED` (confirming a transaction updates the linked `Account.balance`; editing/deleting a confirmed transaction reverts/adjusts the balance accordingly — see `transactions.service.ts`), plus `REJECTED`/`REVIEW` for imported rows needing a human look.
+- `update`/`remove` in `transactions.service.ts` use an optimistic lock: the record is read outside the `$transaction`, then written with `updateMany({ where: { id, familyId, deletedAt: null, updatedAt: current.updatedAt } })`; `count === 0` → `409 Conflict` and no balance delta. Any new code path that reads a transaction and then applies a balance delta must do the same, or concurrent requests (double click, two tabs, retry) apply the delta twice.
+- `NotificationsCheckerService.runChecks(now = new Date())` (hourly cron) checks every family; tests pass a fixed `now` instead of depending on the real date. Credit-card rule (`accounts.service.ts#getInvoice`): the invoice that closes in month M is due on `dueDay` of M+1; `billingDay`/`dueDay` are 1–28.
 - `Envelope` balance is computed, not stored: `allocated` (sum of `EnvelopeAllocation`) minus `spent` (sum of confirmed `EXPENSE` transactions linked to the envelope) — see `EnvelopeWithSummary` in `envelopes.service.ts`.
-- Soft deletes via `deletedAt` on `Account`, `Transaction`, `Document`, `RecurringRule`; queries must filter `deletedAt: null` explicitly (no Prisma middleware does this automatically).
+- Soft deletes via `deletedAt` on `Account`, `Transaction`, `Document`, `RecurringRule`, `FinancialGoal`, `Debt` (`Category`, `Envelope`, `IncomeSource` are hard-deleted); queries must filter `deletedAt: null` explicitly (no Prisma middleware does this automatically).
 
 ### Frontend
 - No client-side router state library or SWR/React Query — `apps/web/lib/api.ts` is a thin typed `fetch` wrapper (`apiFetch`/`apiUpload`) shared by all pages/components, handling auth headers, 401 → refresh → retry, and a custom `gotardo:session-expired` event that pages listen for.
 - Response envelope on the wire is `{ data, meta }` / `{ error, meta }` per `packages/shared`'s `ApiEnvelope`/`ApiErrorEnvelope`, though the API currently returns raw DTOs for most endpoints — check the controller before assuming the envelope shape.
-- PWA: `apps/web/app/manifest.ts` + `apps/web/public/sw.js` (registered client-side by `components/pwa-register.tsx`) give installability and basic offline support; `apps/web/app/offline/page.tsx` is the offline fallback route. Treat the service worker as a progressive enhancement — registration failures are swallowed, never block the app.
+- PWA: `apps/web/app/manifest.ts` + `apps/web/public/sw.js` (registered client-side by `components/pwa-register.tsx`) give installability and basic offline support; `apps/web/app/offline/page.tsx` is the offline fallback route. Treat the service worker as a progressive enhancement — registration failures go to `console.warn`, never block the app.
+  - `sw.js` is served as-is to the browser: plain JavaScript, no TypeScript syntax. The web `lint` script runs `node --check public/sw.js` first (the typescript-eslint parser would accept TS syntax there).
+  - `pwa-register.tsx` registers immediately when `document.readyState === 'complete'` (the effect runs after hydration, usually after `load`).
+  - Two caches: `gotardo-shell-v2` (pages/assets, no data) and `gotardo-api-v2` (API GET responses, keyed by URL only). `clearApiCache()` (`lib/pwa-cache.ts`) deletes the API cache on logout, on `gotardo:session-expired` and at the start of every session (`startSession` in `lib/auth.tsx`, before the new tokens are stored), so one user's data never shows up offline for the next. Cache names must match between `sw.js` and `lib/pwa-cache.ts`; bump the version suffix when changing the caching strategy.
 
 ## Code style
 - TypeScript `strict: true` plus `noUncheckedIndexedAccess` (root `tsconfig.base.json`) — indexed array/object access is `T | undefined`, handle it.

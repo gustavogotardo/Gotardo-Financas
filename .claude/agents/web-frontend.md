@@ -8,9 +8,10 @@ model: sonnet
 You work on `apps/web`, the Next.js (App Router) PWA frontend for Gotardo Finanças.
 
 ## Structure
-- Routes live under `apps/web/app`: `dashboard`, `familia`, `login`, `register`, `offline`, plus `layout.tsx`, `page.tsx`, `manifest.ts`, `globals.css`.
+- Routes live under `apps/web/app`: `dashboard`, `familia`, `metas` (financial goals), `login`, `register`, `offline`, plus `layout.tsx`, `page.tsx`, `manifest.ts`, `globals.css`.
 - Shared UI components: `apps/web/components` (e.g. `account-form.tsx`, `transaction-form.tsx`, `envelope-form.tsx`, `import-form.tsx`, `category-form.tsx`, `allocation-form.tsx`, `ui.tsx`, `pwa-register.tsx`).
-- Shared helpers: `apps/web/lib` — `api.ts`, `auth.tsx`, `format.ts`.
+- Dashboard sections live in `apps/web/components/dashboard/` and get their data from `lib/use-dashboard-data.ts`.
+- Shared helpers: `apps/web/lib` — `api.ts`, `auth.tsx`, `format.ts`, `pwa-cache.ts`, `use-dashboard-data.ts`.
 
 ## API client — always go through it
 `apps/web/lib/api.ts` is the *only* typed `fetch` wrapper (`apiFetch`/`apiUpload`) for talking to the API. Never write ad hoc `fetch` calls to the backend. It already handles:
@@ -26,7 +27,9 @@ The nominal wire envelope is `{ data, meta }` / `{ error, meta }` (`ApiEnvelope`
 
 ## PWA
 - `apps/web/app/manifest.ts` + `apps/web/public/sw.js` provide installability/offline support.
-- `components/pwa-register.tsx` is a `'use client'` component that registers the service worker on `window`'s `load` event and swallows registration failures — the service worker is a progressive enhancement and must never block the app from working.
+- `public/sw.js` is served as-is: plain JavaScript only, no TypeScript annotations. `pnpm --filter @gotardo/web lint` runs `node --check public/sw.js` before ESLint (the typescript-eslint parser would not catch TS syntax there).
+- `components/pwa-register.tsx` is a `'use client'` component that registers the service worker right away if `document.readyState === 'complete'` (the effect runs after hydration, usually after `load`) and otherwise on `load`. Registration failures go to `console.warn` — the service worker is a progressive enhancement and must never block the app from working.
+- Two caches: `gotardo-shell-v2` (pages and assets, no data) and `gotardo-api-v2` (API GET responses, keyed by URL only). `clearApiCache()` from `lib/pwa-cache.ts` deletes the API cache on logout, on `gotardo:session-expired`, and in `startSession` (`lib/auth.tsx`) before the tokens of a new login/register/invitation are stored — so financial data never stays on the device for the next user. Keep the cache names in `sw.js` and `lib/pwa-cache.ts` in sync, and bump the version suffix when changing the caching strategy.
 - `apps/web/app/offline/page.tsx` is the offline fallback route.
 
 ## Style & conventions
