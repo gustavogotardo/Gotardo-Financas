@@ -44,8 +44,13 @@ export class NotificationsCheckerService {
    * Ponto de entrada público (também chamado diretamente pelo cron acima) —
    * permite que testes disparem os checks de forma síncrona sem esperar um
    * tick real do cron.
+   *
+   * `now` é o relógio dos checks: períodos das chaves de deduplicação, "hoje"
+   * do vencimento de fatura e o corte de 24h dos documentos. Os testes passam
+   * uma data fixa para não depender do dia em que rodam. O risco das metas é
+   * calculado pelo `GoalsService`, que usa o relógio real.
    */
-  async runChecks(): Promise<void> {
+  async runChecks(now: Date = new Date()): Promise<void> {
     const families = await this.prisma.family.findMany({ select: { id: true } });
     for (const family of families) {
       // Todo o corpo do loop — inclusive a busca de membros — fica dentro do
@@ -60,10 +65,10 @@ export class NotificationsCheckerService {
         if (members.length === 0) {
           continue;
         }
-        await this.checkBudgetExceeded(family.id, members);
-        await this.checkGoalAtRisk(family.id, members);
-        await this.checkAccountDue(family.id, members);
-        await this.checkDocumentPending(family.id, members);
+        await this.checkBudgetExceeded(family.id, members, now);
+        await this.checkGoalAtRisk(family.id, members, now);
+        await this.checkAccountDue(family.id, members, now);
+        await this.checkDocumentPending(family.id, members, now);
       } catch (error) {
         // Uma falha ao checar uma família não deve interromper as demais.
         this.logger.error(`Falha ao rodar checks de notificação para família ${family.id}`, error);
@@ -71,8 +76,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkBudgetExceeded(familyId: string, members: FamilyMember[]): Promise<void> {
-    const period = this.monthPeriod(new Date());
+  private async checkBudgetExceeded(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const period = this.monthPeriod(now);
 
     // Reaproveita `EnvelopesService.list` (mesmo cálculo all-time de
     // alocado/gasto que `withSummaries` usa) para que este check nunca
@@ -109,8 +118,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkGoalAtRisk(familyId: string, members: FamilyMember[]): Promise<void> {
-    const period = this.monthPeriod(new Date());
+  private async checkGoalAtRisk(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const period = this.monthPeriod(now);
     // GoalsService só usa `familyId` do AuthUser aqui — os demais campos são
     // irrelevantes para uma listagem em nome do sistema (job periódico).
     const goals = await this.goalsService.list(systemAuthUser(familyId));
@@ -133,7 +146,11 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkAccountDue(familyId: string, members: FamilyMember[]): Promise<void> {
+  private async checkAccountDue(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
     const accounts = await this.prisma.account.findMany({
       where: {
         familyId,
@@ -148,7 +165,7 @@ export class NotificationsCheckerService {
       return;
     }
 
-    const today = this.todayUtc();
+    const today = this.startOfUtcDay(now);
     // AuthUser "de sistema": getInvoice só usa familyId para o escopo por tenant.
     const pseudoUser = systemAuthUser(familyId);
     for (const account of accounts) {
@@ -192,8 +209,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkDocumentPending(familyId: string, members: FamilyMember[]): Promise<void> {
-    const cutoff = new Date(Date.now() - ONE_DAY_MS);
+  private async checkDocumentPending(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const cutoff = new Date(now.getTime() - ONE_DAY_MS);
     const documents = await this.prisma.document.findMany({
       where: {
         familyId,
@@ -290,9 +311,8 @@ export class NotificationsCheckerService {
     return `${this.monthPeriod(date)}-${String(date.getUTCDate()).padStart(2, '0')}`;
   }
 
-  private todayUtc(): Date {
-    const now = new Date();
-    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  private startOfUtcDay(date: Date): Date {
+    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
   }
 
   private formatBrl(value: Prisma.Decimal): string {

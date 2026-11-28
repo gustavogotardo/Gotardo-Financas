@@ -375,53 +375,56 @@ describe('Notificações (e2e)', () => {
     expect(goalNotifications).toHaveLength(1);
   });
 
-  it('ACCOUNT_DUE dispara quando o vencimento da fatura está a até 3 dias e não para vencimentos distantes', async () => {
-    const { token } = await setupFamily('account-due');
-    const today = todayUtc();
-    const day = today.getUTCDate();
+  // A data de "hoje" é simulada (runChecks(now)), então o teste não depende do
+  // dia em que roda. Regra de getInvoice: a fatura que fecha no mês M vence no
+  // dueDay de M+1, e a fatura "atual" é a do último fechamento (hoje >= billingDay
+  // -> fechou este mês; senão, fechou no mês anterior e vence neste mês).
+  //
+  // O dia 28 usa um mês de 30 dias (abril) e também o fim de fevereiro: no dia
+  // 28 de um mês de 31 dias nenhum cartão válido (billingDay/dueDay de 1 a 28)
+  // vence em até 3 dias — todos já fecharam, e o vencimento mais próximo possível
+  // é o dia 1 do mês seguinte, a 4 dias.
+  //
+  // "Distante" (billingDay 1, dueDay 15): sempre fechou este mês e vence no dia
+  // 15 do mês seguinte, a 15 dias ou mais.
+  it.each([
+    { today: '2026-01-01', near: { billingDay: 2, dueDay: 3 }, due: '2026-01-03' },
+    { today: '2026-01-15', near: { billingDay: 16, dueDay: 17 }, due: '2026-01-17' },
+    { today: '2026-04-28', near: { billingDay: 10, dueDay: 1 }, due: '2026-05-01' },
+    { today: '2026-02-28', near: { billingDay: 20, dueDay: 2 }, due: '2026-03-02' },
+    { today: '2026-01-31', near: { billingDay: 25, dueDay: 1 }, due: '2026-02-01' },
+  ])(
+    'ACCOUNT_DUE em $today: dispara para o vencimento em $due e não para vencimentos distantes',
+    async ({ today, near, due }) => {
+      const { token } = await setupFamily(`account-due-${today}`);
 
-    // "Próximo": billingDay logo à frente de hoje (ciclo do mês corrente ainda
-    // não fechou -> a fatura em aberto é a que fechou no mês anterior, com
-    // vencimento em dueDay *deste* mês) — mesma fórmula usada por getInvoice.
-    // Os clamps em 28 evitam estourar o limite válido de dia perto do fim do mês.
-    const nearBillingDay = Math.min(28, day + 1);
-    const nearDueDay = Math.min(28, day + 2);
+      const nearCard = await createCreditCard(token, 'Cartão próximo do vencimento');
+      const nearId = (nearCard.body as { id: string }).id;
+      await prisma.account.update({ where: { id: nearId }, data: near });
 
-    // "Distante": billingDay já passado (dia 1, sempre <= hoje) -> o ciclo já
-    // fechou este mês, vencimento cai no mês seguinte -> sempre a ~3-4
-    // semanas de distância, independente do dia em que o teste rodar.
-    const farBillingDay = 1;
-    const farDueDay = 15;
+      const farCard = await createCreditCard(token, 'Cartão distante do vencimento');
+      const farId = (farCard.body as { id: string }).id;
+      await prisma.account.update({ where: { id: farId }, data: { billingDay: 1, dueDay: 15 } });
 
-    const near = await createCreditCard(token, 'Cartão próximo do vencimento');
-    const nearId = (near.body as { id: string }).id;
-    await prisma.account.update({
-      where: { id: nearId },
-      data: { billingDay: nearBillingDay, dueDay: nearDueDay },
-    });
+      await checker.runChecks(new Date(`${today}T12:00:00Z`));
 
-    const far = await createCreditCard(token, 'Cartão distante do vencimento');
-    const farId = (far.body as { id: string }).id;
-    await prisma.account.update({
-      where: { id: farId },
-      data: { billingDay: farBillingDay, dueDay: farDueDay },
-    });
-
-    await checker.runChecks();
-
-    const after = await listNotifications(token);
-    const notifications = after.body as NotificationResponse[];
-    const nearNotifications = notifications.filter(
-      (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(nearId),
-    );
-    const farNotifications = notifications.filter(
-      (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(farId),
-    );
-    expect(nearNotifications).toHaveLength(1);
-    expect(nearNotifications[0]?.severity).toBe('INFO');
-    expect(nearNotifications[0]?.message).toContain('Cartão próximo do vencimento');
-    expect(farNotifications).toHaveLength(0);
-  });
+      const after = await listNotifications(token);
+      const notifications = after.body as NotificationResponse[];
+      const nearNotifications = notifications.filter(
+        (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(nearId),
+      );
+      const farNotifications = notifications.filter(
+        (n) => n.type === 'ACCOUNT_DUE' && n.dedupeKey.includes(farId),
+      );
+      const [year, month, day] = due.split('-');
+      expect(nearNotifications).toHaveLength(1);
+      expect(nearNotifications[0]?.dedupeKey).toBe(`ACCOUNT_DUE:${nearId}:${due}`);
+      expect(nearNotifications[0]?.severity).toBe('INFO');
+      expect(nearNotifications[0]?.message).toContain('Cartão próximo do vencimento');
+      expect(nearNotifications[0]?.message).toContain(`${day}/${month}/${year}`);
+      expect(farNotifications).toHaveLength(0);
+    },
+  );
 
   it('DOCUMENT_PENDING dispara uma única vez para um documento pendente há mais de 24h', async () => {
     const { token, familyId } = await setupFamily('doc-pending');
@@ -521,9 +524,9 @@ describe('Notificações (e2e)', () => {
     ).toEqual(['ACCOUNT_DUE', 'BUDGET_EXCEEDED']);
 
     const fetched = await getPreferences(token);
-    expect((fetched.body as { mutedNotificationTypes: string[] }).mutedNotificationTypes.sort()).toEqual(
-      ['ACCOUNT_DUE', 'BUDGET_EXCEEDED'],
-    );
+    expect(
+      (fetched.body as { mutedNotificationTypes: string[] }).mutedNotificationTypes.sort(),
+    ).toEqual(['ACCOUNT_DUE', 'BUDGET_EXCEEDED']);
   });
 
   it('rejeita tipo inválido em mutedNotificationTypes (400)', async () => {
