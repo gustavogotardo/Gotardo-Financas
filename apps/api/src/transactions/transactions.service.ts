@@ -49,11 +49,11 @@ export class TransactionsService {
       dto.incomeSourceId,
       dto.memberId,
     );
-    // Ajuste de saldo não é gasto nem receita: não recebe sugestão de categoria.
-    const suggestedCategoryId =
-      dto.categoryId || dto.source === TransactionSource.ADJUSTMENT
-        ? undefined
-        : await this.suggester.suggest(user.familyId, dto.description);
+    // O DTO recusa source ADJUSTMENT, então toda transação criada aqui é
+    // receita/despesa de verdade e pode receber sugestão de categoria.
+    const suggestedCategoryId = dto.categoryId
+      ? undefined
+      : await this.suggester.suggest(user.familyId, dto.description);
 
     if (dto.installments && dto.installments >= 2) {
       if (Math.floor(Math.round(dto.amount * 100) / dto.installments) < 1) {
@@ -156,6 +156,11 @@ export class TransactionsService {
 
   async update(user: AuthUser, id: string, dto: UpdateTransactionDto): Promise<TransactionRecord> {
     const current = await this.getById(user, id);
+    // Um ajuste pode ter valor, data etc. editados, mas não deixa de ser
+    // ajuste: virar MANUAL o faria entrar nos relatórios como receita/despesa.
+    if (current.source === TransactionSource.ADJUSTMENT && dto.source !== undefined) {
+      throw new BadRequestException('A origem de um ajuste de saldo não pode ser alterada.');
+    }
     const nextAccountId = dto.accountId ?? current.accountId;
     const nextType = dto.type ?? current.type;
     const nextStatus = dto.status ?? current.status;

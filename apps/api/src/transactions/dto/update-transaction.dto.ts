@@ -8,8 +8,10 @@ import {
   IsString,
   MaxLength,
   MinLength,
+  NotEquals,
 } from 'class-validator';
 import { PaymentMethod, TransactionSource, TransactionStatus, TransactionType } from '@gotardo/db';
+import { ADJUSTMENT_SOURCE_MESSAGE } from './create-transaction.dto';
 
 // Uma string vazia num campo de referência opcional/anulável (categoryId/
 // envelopeId/incomeSourceId) é tratada como equivalente a `null` explícito
@@ -69,6 +71,7 @@ export class UpdateTransactionDto {
 
   @IsOptional()
   @IsEnum(TransactionSource)
+  @NotEquals(TransactionSource.ADJUSTMENT, { message: ADJUSTMENT_SOURCE_MESSAGE })
   source?: TransactionSource;
 
   @IsOptional()

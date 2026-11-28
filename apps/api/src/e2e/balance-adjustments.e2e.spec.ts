@@ -305,6 +305,73 @@ describe('Saldo inicial e ajuste de saldo (e2e)', () => {
     expect(adjustments[0]?.amount).toBe(String(Number(finalBalance) - 100));
   });
 
+  describe('ADJUSTMENT só nasce pelas rotas de conta (revisão #b)', () => {
+    const patchTx = (token: string, id: string, body: Record<string, unknown>) =>
+      request(server()).patch(`/api/v1/transactions/${id}`).set(auth(token)).send(body);
+    const messageOf = (body: unknown) => JSON.stringify((body as { message?: unknown }).message);
+
+    it('criar transação com source ADJUSTMENT retorna 400', async () => {
+      const token = await setupFamily('block-create');
+      const accountId = ((await createAccount(token)).body as AccountResponse).id;
+      const res = await createConfirmed(token, accountId, {
+        description: 'Saldo inicial',
+        amount: 100,
+        type: 'INCOME',
+        source: 'ADJUSTMENT',
+      });
+      expect(res.status).toBe(400);
+      expect(messageOf(res.body)).toContain('rotas de conta');
+      expect(await balanceOf(token, accountId)).toBe('0');
+      expect(await transactionsOf(token)).toEqual([]);
+    });
+
+    it('mudar MANUAL para ADJUSTMENT retorna 400', async () => {
+      const token = await setupFamily('block-to-adj');
+      const accountId = ((await createAccount(token)).body as AccountResponse).id;
+      const tx = await createConfirmed(token, accountId, {
+        description: 'Mercado',
+        amount: 50,
+        type: 'EXPENSE',
+      });
+      const res = await patchTx(token, (tx.body as TransactionResponse).id, {
+        source: 'ADJUSTMENT',
+      });
+      expect(res.status).toBe(400);
+      expect(messageOf(res.body)).toContain('rotas de conta');
+      const [stored] = await transactionsOf(token);
+      expect(stored?.source).toBe('MANUAL');
+    });
+
+    it('mudar ADJUSTMENT para MANUAL retorna 400', async () => {
+      const token = await setupFamily('block-from-adj');
+      await createAccount(token, { openingBalance: 100 });
+      const [opening] = await transactionsOf(token);
+      const res = await patchTx(token, opening?.id ?? '', { source: 'MANUAL' });
+      expect(res.status).toBe(400);
+      expect(messageOf(res.body)).toContain('origem de um ajuste');
+      const [stored] = await transactionsOf(token);
+      expect(stored?.source).toBe('ADJUSTMENT');
+    });
+
+    it('editar o valor e excluir um ajuste continuam permitidos', async () => {
+      const token = await setupFamily('edit-adj');
+      const accountId = (
+        (await createAccount(token, { openingBalance: 100 })).body as AccountResponse
+      ).id;
+      const [opening] = await transactionsOf(token);
+      const id = opening?.id ?? '';
+
+      const edit = await patchTx(token, id, { amount: 150 });
+      expect(edit.status).toBe(200);
+      expect((edit.body as TransactionResponse).source).toBe('ADJUSTMENT');
+      expect(await balanceOf(token, accountId)).toBe('150');
+
+      const del = await request(server()).delete(`/api/v1/transactions/${id}`).set(auth(token));
+      expect(del.status).toBe(204);
+      expect(await balanceOf(token, accountId)).toBe('0');
+    });
+  });
+
   it('ajuste em conta de outra família retorna 404 e não muda o saldo', async () => {
     const ownerToken = await setupFamily('adjust-owner');
     const otherToken = await setupFamily('adjust-other');
