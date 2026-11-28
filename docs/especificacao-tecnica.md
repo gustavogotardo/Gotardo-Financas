@@ -1505,7 +1505,7 @@ Toda ação significativa é registrada em `AuditLog`:
 
 | Camada | Tecnologia | Versão |
 |---|---|---|
-| Frontend | Next.js (App Router) | 14.2.15 |
+| Frontend | Next.js (App Router) + React | 16.4 + 19.3 |
 | Backend | NestJS | 10.x |
 | Banco | PostgreSQL | 16 |
 | ORM | Prisma | 5.x |
@@ -2667,8 +2667,7 @@ Atualizado em 28/11/2026, depois da revisão do projeto daquela data.
 ### Agora
 
 1. Terminar os itens da revisão de 28/11/2026: saldo inicial e ajustes fora dos
-   relatórios, período e paginação em `GET /transactions`, migração do Next 14 para o
-   15 ou 16 (com React 19), refresh token em cookie `httpOnly` com detecção de reuso.
+   relatórios, refresh token em cookie `httpOnly` com detecção de reuso.
 2. Cópia do backup para fora do servidor (destino a definir) e backup do bucket de
    documentos.
 

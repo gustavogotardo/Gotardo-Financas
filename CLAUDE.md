@@ -65,7 +65,7 @@ The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` 
 
 ### Monorepo layout
 - `apps/api` — NestJS backend, all domain logic. REST under `/api/v1`.
-- `apps/web` — Next.js (App Router) PWA-first frontend, plain `fetch`-based API client (no data-fetching library).
+- `apps/web` — Next.js 16 (App Router) + React 19 PWA-first frontend, plain `fetch`-based API client (no data-fetching library).
 - `packages/shared` — cross-cutting TS types/enums (`TransactionType`, `ApiEnvelope<T>`, `NormalizedTransaction`, etc.) consumed by both `apps/api` and `apps/web`. Prisma enums in `packages/db/prisma/schema.prisma` intentionally mirror these — keep both in sync when changing one.
 - `packages/db` — Prisma schema, migrations, and generated client, exported as `@gotardo/db`.
 - `services/ml` — FastAPI service for category-suggestion and anomaly detection (rule-based, see `app/rules.py`). Optional: the API only calls it if `ML_URL` is set.
@@ -106,6 +106,9 @@ Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, 
 - Soft deletes via `deletedAt` on `Account`, `Transaction`, `Document`, `RecurringRule`, `FinancialGoal`, `Debt` (`Category`, `Envelope`, `IncomeSource` are hard-deleted); queries must filter `deletedAt: null` explicitly (no Prisma middleware does this automatically).
 
 ### Frontend
+- Next.js 16 / React 19. Turbopack is the default bundler for both `next dev` and `next build` (no webpack config here). The docs matching the installed version ship in `apps/web/node_modules/next/dist/docs/` — check them before relying on memory of older Next APIs.
+  - `next-env.d.ts` is generated (dev and build write different paths into it), so it is gitignored; the web `typecheck` script runs `next typegen` before `tsc` so a fresh checkout type-checks without a build.
+  - `agentRules: false` in `next.config.mjs` stops `next dev` from writing `apps/web/AGENTS.md`; agent guidance lives in this file.
 - No client-side router state library or SWR/React Query — `apps/web/lib/api.ts` is a thin typed `fetch` wrapper (`apiFetch`/`apiUpload`) shared by all pages/components, handling auth headers, 401 → refresh → retry, and a custom `gotardo:session-expired` event that pages listen for.
 - Response envelope on the wire is `{ data, meta }` / `{ error, meta }` per `packages/shared`'s `ApiEnvelope`/`ApiErrorEnvelope`, though the API currently returns raw DTOs for most endpoints — check the controller before assuming the envelope shape.
 - PWA: `apps/web/app/manifest.ts` + `apps/web/public/sw.js` (registered client-side by `components/pwa-register.tsx`) give installability and basic offline support; `apps/web/app/offline/page.tsx` is the offline fallback route. Treat the service worker as a progressive enhancement — registration failures go to `console.warn`, never block the app.
