@@ -1,6 +1,7 @@
 #!/bin/sh
 # Healthcheck do serviço backup (compose.prod.yaml). Sai com 1 (unhealthy) se:
-#   - o último backup agendado falhou;
+#   - o último backup falhou (agendado, ou manual com `make prod-backup`, que
+#     roda dentro deste container quando o serviço está no ar);
 #   - ainda não houve backup bem-sucedido desde que o container subiu;
 #   - o último sucesso tem mais de BACKUP_SCHEDULE_HOURS + 2 horas
 #     (BACKUP_MAX_AGE_SECONDS substitui esse limite; útil em testes).

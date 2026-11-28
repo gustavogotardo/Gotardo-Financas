@@ -153,8 +153,15 @@ prod-logs:
 prod-ps:
 	$(PROD_COMPOSE) ps
 
+# Com o serviço backup no ar, roda dentro dele (exec): o resultado atualiza o
+# healthcheck (um backup manual bem-sucedido tira o serviço de unhealthy).
+# Sem o serviço, roda num container avulso (run --rm).
 prod-backup:
-	$(PROD_COMPOSE) run --rm backup /backup.sh --once
+	@if [ -n "$$($(PROD_COMPOSE) ps --status running --quiet backup 2>/dev/null)" ]; then \
+		$(PROD_COMPOSE) exec -T backup /backup.sh --once; \
+	else \
+		$(PROD_COMPOSE) run --rm backup /backup.sh --once; \
+	fi
 
 prod-backup-list:
 	$(PROD_COMPOSE) run --rm backup /restore.sh --list

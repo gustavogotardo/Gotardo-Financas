@@ -12,10 +12,30 @@
 #
 # Estado para o healthcheck (healthcheck.sh), em BACKUP_STATUS_DIR (/tmp):
 #   last-backup-ok       horário (epoch) do último backup bem-sucedido
-#   last-backup-failed   existe enquanto o último backup agendado tiver falhado
+#   last-backup-failed   existe enquanto o último backup tiver falhado
+# Os dois são gravados pelo --once, então valem tanto para o laço quanto para
+# um backup manual dentro do container do serviço (make prod-backup com o
+# serviço no ar usa `docker compose exec`).
 #
 # Restauração: ver restore.sh e a seção "Backup e restauração" do README.
 set -euo pipefail
+
+STATUS_DIR="${BACKUP_STATUS_DIR:-/tmp}"
+TMP=""
+
+# --once: qualquer saída com erro (inclusive variável faltando ou MinIO fora
+# do ar, abaixo) grava o marcador de falha; o sucesso o apaga em run_backup.
+on_exit() {
+  rc=$?
+  if [ -n "$TMP" ]; then rm -f "$TMP"; fi
+  if [ "$rc" -ne 0 ]; then
+    date '+%Y-%m-%d %H:%M:%S' > "${STATUS_DIR}/last-backup-failed"
+  fi
+  exit "$rc"
+}
+if [ "${1:-}" = "--once" ]; then
+  trap on_exit EXIT
+fi
 
 : "${PGHOST:?PGHOST obrigatório}"
 : "${PGUSER:?PGUSER obrigatório}"
@@ -28,13 +48,11 @@ set -euo pipefail
 SCHEDULE_HOURS="${BACKUP_SCHEDULE_HOURS:-24}"
 KEEP_DAILY_DAYS="${BACKUP_KEEP_DAILY_DAYS:-7}"
 KEEP_WEEKLY_DAYS="${BACKUP_KEEP_WEEKLY_DAYS:-28}"
-STATUS_DIR="${BACKUP_STATUS_DIR:-/tmp}"
 
 run_backup() {
   TS="$(date +%Y%m%d-%H%M%S)"
   FILE="gotardo-${TS}.dump"
   TMP="/tmp/${FILE}"
-  trap 'rm -f "$TMP"' EXIT
 
   # -Fc já sai comprimido; não passar por gzip (era redundante e, sem
   # pipefail, escondia a falha do pg_dump atrás do código 0 do gzip).
@@ -71,7 +89,9 @@ fi
 echo "[backup] agendado a cada ${SCHEDULE_HOURS}h"
 while true; do
   # Cada backup roda num processo próprio: com set -e, uma falha encerra só
-  # aquele backup (com a mensagem no log), não o agendador.
+  # aquele backup (com a mensagem no log), não o agendador. O --once já grava
+  # o marcador de falha; gravar de novo aqui cobre um --once morto por sinal
+  # (OOM, kill -9), em que o trap não roda.
   if ! "$0" --once; then
     WHEN="$(date '+%Y-%m-%d %H:%M:%S')"
     echo "$WHEN" > "${STATUS_DIR}/last-backup-failed"
