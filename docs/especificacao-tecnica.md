@@ -1659,7 +1659,7 @@ Load Balancer
 
 | Método | Endpoint | Descrição | Auth | Papel |
 |---|---|---|---|---|
-| GET | `/transactions` | Listar transações | Sim | Qualquer |
+| GET | `/transactions` | Listar transações (`from`/`to` inclusivos, `memberId`, `limit` 1–500, padrão 200; o corpo é uma página e o cabeçalho `X-Next-Cursor` traz o `cursor` da próxima) | Sim | Qualquer |
 | POST | `/transactions` | Criar transação | Sim | OWNER/ADMIN/MEMBER |
 | GET | `/transactions/:id` | Detalhe | Sim | Qualquer |
 | PATCH | `/transactions/:id` | Editar/confirmar | Sim | OWNER/ADMIN/MEMBER |

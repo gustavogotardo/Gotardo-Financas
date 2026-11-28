@@ -12,6 +12,11 @@ import { addMonthsUtc } from '../common/date-utils';
 import type { AuthUser } from '../common/auth-user';
 import type { CreateTransactionDto } from './dto/create-transaction.dto';
 import type { UpdateTransactionDto } from './dto/update-transaction.dto';
+import {
+  DEFAULT_TRANSACTIONS_LIMIT,
+  type ListTransactionsQueryDto,
+} from './dto/list-transactions-query.dto';
+import { decodeTransactionCursor, encodeTransactionCursor } from './transactions-cursor';
 
 const TX_INCLUDE = {
   account: { select: { id: true, name: true, type: true, currency: true } },
@@ -32,12 +37,42 @@ export class TransactionsService {
     private readonly suggester: CategorySuggesterService,
   ) {}
 
-  list(user: AuthUser, memberId?: string): Promise<TransactionRecord[]> {
-    return this.prisma.transaction.findMany({
-      where: { familyId: user.familyId, deletedAt: null, ...(memberId && { memberId }) },
+  /**
+   * Uma página de transações da família, da mais recente para a mais antiga
+   * (data, depois id, para a ordem ser estável entre páginas). Nunca devolve
+   * mais que `limit` linhas; `nextCursor` é null na última página.
+   */
+  async list(
+    user: AuthUser,
+    query: ListTransactionsQueryDto = {},
+  ): Promise<{ items: TransactionRecord[]; nextCursor: string | null }> {
+    const limit = query.limit ?? DEFAULT_TRANSACTIONS_LIMIT;
+    const after = query.cursor ? decodeTransactionCursor(query.cursor) : null;
+    const date: Prisma.DateTimeFilter = {
+      ...(query.from ? { gte: query.from } : {}),
+      ...(query.to ? { lte: query.to } : {}),
+    };
+    const rows = await this.prisma.transaction.findMany({
+      where: {
+        familyId: user.familyId,
+        deletedAt: null,
+        ...(query.memberId && { memberId: query.memberId }),
+        ...(Object.keys(date).length > 0 && { date }),
+        ...(after && {
+          OR: [{ date: { lt: after.date } }, { date: after.date, id: { lt: after.id } }],
+        }),
+      },
       include: TX_INCLUDE,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
     });
+    const items = rows.slice(0, limit);
+    const last = items[items.length - 1];
+    const nextCursor =
+      rows.length > limit && last
+        ? encodeTransactionCursor({ date: last.date, id: last.id })
+        : null;
+    return { items, nextCursor };
   }
 
   async create(user: AuthUser, dto: CreateTransactionDto): Promise<TransactionRecord> {

@@ -521,11 +521,12 @@ async function refreshTokens(): Promise<AuthTokens> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(
+/** Faz a requisição autenticada (401 → refresh → nova tentativa) e lança ApiError se não for 2xx. */
+async function apiRequest(
   path: string,
   init: RequestInit = {},
   allowRetry = true,
-): Promise<T> {
+): Promise<Response> {
   const tokens = getTokens();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -539,7 +540,7 @@ export async function apiFetch<T>(
 
   if (res.status === 401 && allowRetry && tokens?.refreshToken) {
     await refreshTokens();
-    return apiFetch<T>(path, init, false);
+    return apiRequest(path, init, false);
   }
 
   if (!res.ok) {
@@ -553,9 +554,40 @@ export async function apiFetch<T>(
     }
     throw new ApiError(res.status, message);
   }
+  return res;
+}
 
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRetry = true,
+): Promise<T> {
+  const res = await apiRequest(path, init, allowRetry);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** Cabeçalho com o cursor da próxima página nas listagens paginadas (GET /transactions). */
+export const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
+
+/**
+ * Busca todas as páginas de uma listagem paginada por cursor, seguindo o
+ * cabeçalho X-Next-Cursor. Para em `maxPages` com erro em vez de mostrar uma
+ * lista cortada sem avisar.
+ */
+export async function apiFetchAllPages<T>(path: string, maxPages = 20): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const separator = path.includes('?') ? '&' : '?';
+    const res = await apiRequest(
+      cursor ? `${path}${separator}cursor=${encodeURIComponent(cursor)}` : path,
+    );
+    items.push(...((await res.json()) as T[]));
+    cursor = res.headers.get(NEXT_CURSOR_HEADER);
+    if (!cursor) return items;
+  }
+  throw new ApiError(0, 'Muitos registros no período para mostrar de uma vez.');
 }
 
 export async function apiUpload<T>(

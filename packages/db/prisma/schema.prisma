@@ -385,6 +385,8 @@ model Transaction {
   deletedAt           DateTime?
 
   @@index([familyId])
+  /// GET /transactions: período (from/to) e paginação por data dentro da família.
+  @@index([familyId, date])
   @@index([accountId])
   @@index([categoryId])
   @@index([suggestedCategoryId])
