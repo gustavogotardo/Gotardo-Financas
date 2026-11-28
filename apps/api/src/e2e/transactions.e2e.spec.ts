@@ -9,6 +9,7 @@ import { PrismaModule, PrismaService } from '../prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
 import { AccountsModule } from '../accounts/accounts.module';
 import { TransactionsModule } from '../transactions/transactions.module';
+import { TransactionsService } from '../transactions/transactions.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 
@@ -218,6 +219,7 @@ describe('Transações: atribuição de membro (e2e)', () => {
 describe('Transações confirmadas: editar e excluir ajustam o saldo (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let transactionsService: TransactionsService;
   const suffix = randomUUID().slice(0, 8);
   const domain = `${suffix}.e2e.gotardo.confirmed`;
   const createdFamilies: string[] = [];
@@ -272,6 +274,7 @@ describe('Transações confirmadas: editar e excluir ajustam o saldo (e2e)', () 
     );
     await app.init();
     prisma = moduleRef.get(PrismaService);
+    transactionsService = moduleRef.get(TransactionsService);
   });
 
   afterAll(async () => {
@@ -342,6 +345,82 @@ describe('Transações confirmadas: editar e excluir ajustam o saldo (e2e)', () 
       .delete(`/api/v1/transactions/${txId}`)
       .set('Authorization', `Bearer ${token}`);
     expect(removed.status).toBe(204);
+    expect(await getAccountBalance(token, accountId)).toBe('0');
+  });
+
+  // Revisão #5: duplo clique em "Confirmar", duas abas ou nova tentativa após
+  // timeout não podem aplicar o mesmo delta de saldo duas vezes.
+  /**
+   * Força a corrida: cada pedido lê a transação (`getById`, fora do
+   * $transaction) e só segue quando os `count` pedidos já leram. Sem isso o
+   * agendamento às vezes serializa os pedidos e o teste não exercita a trava.
+   */
+  const raceAfterRead = (count: number): (() => void) => {
+    const original = transactionsService.getById.bind(transactionsService);
+    let reads = 0;
+    let release!: () => void;
+    const allRead = new Promise<void>((resolve) => (release = resolve));
+    const spy = jest.spyOn(transactionsService, 'getById').mockImplementation(async (...args) => {
+      const record = await original(...args);
+      reads += 1;
+      if (reads >= count) release();
+      await allRead;
+      return record;
+    });
+    return () => spy.mockRestore();
+  };
+
+  const createPendingExpense = async (token: string, amount: number) => {
+    const account = await request(app.getHttpServer())
+      .post('/api/v1/accounts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Conta', type: 'CHECKING' });
+    const accountId = (account.body as { id: string }).id;
+    const tx = await request(app.getHttpServer())
+      .post('/api/v1/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ accountId, description: 'Aluguel', amount, type: 'EXPENSE', status: 'PENDING' });
+    return { accountId, txId: (tx.body as { id: string }).id };
+  };
+
+  it('duas confirmações simultâneas: uma recebe 409 e o saldo muda uma única vez', async () => {
+    const { token } = await setupFamily('conf-race');
+    const { accountId, txId } = await createPendingExpense(token, 100);
+    expect(await getAccountBalance(token, accountId)).toBe('0');
+
+    const confirm = () =>
+      request(app.getHttpServer())
+        .patch(`/api/v1/transactions/${txId}`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: 'CONFIRMED' });
+    const restore = raceAfterRead(2);
+    const results = await Promise.all([confirm(), confirm()]).finally(restore);
+
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const conflict = results.find((r) => r.status === 409);
+    expect((conflict?.body as { message?: string }).message).toContain(
+      'alterada por outra operação',
+    );
+    expect(await getAccountBalance(token, accountId)).toBe('-100');
+  });
+
+  it('duas exclusões simultâneas de uma CONFIRMED revertem o saldo uma única vez', async () => {
+    const { token } = await setupFamily('del-race');
+    const { accountId, txId } = await createPendingExpense(token, 80);
+    await request(app.getHttpServer())
+      .patch(`/api/v1/transactions/${txId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'CONFIRMED' });
+    expect(await getAccountBalance(token, accountId)).toBe('-80');
+
+    const remove = () =>
+      request(app.getHttpServer())
+        .delete(`/api/v1/transactions/${txId}`)
+        .set('Authorization', `Bearer ${token}`);
+    const restore = raceAfterRead(2);
+    const results = await Promise.all([remove(), remove()]).finally(restore);
+
+    expect(results.map((r) => r.status).sort()).toEqual([204, 409]);
     expect(await getAccountBalance(token, accountId)).toBe('0');
   });
 });

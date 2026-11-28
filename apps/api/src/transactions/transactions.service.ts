@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, TransactionSource, TransactionStatus, TransactionType } from '@gotardo/db';
 import { PrismaService } from '../prisma/prisma.module';
@@ -16,6 +21,9 @@ const TX_INCLUDE = {
 } as const;
 
 export type TransactionRecord = Prisma.TransactionGetPayload<{ include: typeof TX_INCLUDE }>;
+
+const CONCURRENT_CHANGE_MESSAGE =
+  'A transação foi alterada por outra operação. Recarregue e tente de novo.';
 
 @Injectable()
 export class TransactionsService {
@@ -191,8 +199,12 @@ export class TransactionsService {
     const hasSharedChanges = Object.keys(sharedChanges).length > 0;
 
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.transaction.update({
-        where: { id },
+      // Trava otimista: `current` foi lido fora do $transaction, então só
+      // gravamos (e aplicamos os deltas de saldo) se ninguém mudou a transação
+      // desde a leitura. Um pedido concorrente fica esperando a trava da linha e,
+      // quando a reavalia, já vê outro `updatedAt` -> count 0 -> 409.
+      const res = await tx.transaction.updateMany({
+        where: { id, familyId: user.familyId, deletedAt: null, updatedAt: current.updatedAt },
         data: {
           description: dto.description,
           accountId: dto.accountId,
@@ -207,8 +219,10 @@ export class TransactionsService {
           paymentMethod: dto.paymentMethod,
           ...(dto.amount !== undefined && { amount: dto.amount }),
         },
-        include: TX_INCLUDE,
       });
+      if (res.count === 0) {
+        throw new ConflictException(CONCURRENT_CHANGE_MESSAGE);
+      }
       if (wasConfirmed) {
         await this.applyDelta(tx, current.accountId, oldDelta.negated());
       }
@@ -227,7 +241,10 @@ export class TransactionsService {
           data: sharedChanges,
         });
       }
-      return updated;
+      return tx.transaction.findFirstOrThrow({
+        where: { id, familyId: user.familyId },
+        include: TX_INCLUDE,
+      });
     });
   }
 
@@ -235,7 +252,15 @@ export class TransactionsService {
     const current = await this.getById(user, id);
     const delta = this.balanceDelta(current.type, new Prisma.Decimal(Number(current.amount)));
     await this.prisma.$transaction(async (tx) => {
-      await tx.transaction.update({ where: { id }, data: { deletedAt: new Date() } });
+      // Mesma trava otimista do update: duas exclusões simultâneas (ou exclusão
+      // concorrente com edição) não podem reverter o saldo duas vezes.
+      const res = await tx.transaction.updateMany({
+        where: { id, familyId: user.familyId, deletedAt: null, updatedAt: current.updatedAt },
+        data: { deletedAt: new Date() },
+      });
+      if (res.count === 0) {
+        throw new ConflictException(CONCURRENT_CHANGE_MESSAGE);
+      }
       if (current.status === TransactionStatus.CONFIRMED) {
         await this.applyDelta(tx, current.accountId, delta.negated());
       }
