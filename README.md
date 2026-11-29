@@ -146,8 +146,14 @@ make prod-logs              # acompanhar os logs
 make prod-backup            # backup manual (ver "Backup e restauração" abaixo)
 ```
 
-- HTTPS automático via Let's Encrypt para o domínio em `DOMAIN`; para rede
-  interna, adicione `tls internal` em `deploy/caddy/Caddyfile`.
+- Três modos, conforme o `DOMAIN` e o alvo do `make`:
+  - **domínio público** (`make prod-up`): `DOMAIN` é um nome com DNS apontado para o servidor, e
+    o Caddy emite o certificado pelo Let's Encrypt (`deploy/caddy/Caddyfile`);
+  - **Tailscale** (`make prod-up-tailscale`): `DOMAIN` é o nome `.ts.net` da máquina; o mesmo
+    `Caddyfile`, com o certificado pedido ao Tailscale do host (`compose.prod.tailscale.yaml`).
+    Ver "Alfa com HTTPS pelo Tailscale", abaixo;
+  - **HTTP local** (`make prod-up-local`): sem certificado, com `deploy/caddy/Caddyfile.local`
+    (`compose.prod.local.yaml`); `DOMAIN` é o IP ou o nome do servidor na rede.
 - **Alfa em HTTP puro** (`make prod-up-local`, sem certificado): o navegador descarta o
   cookie de sessão `Secure`, e todos teriam de entrar de novo a cada 15 minutos. Ponha
   `AUTH_COOKIE_INSECURE=true` no `.env`; só o `compose.prod.local.yaml` a repassa à API, que
@@ -162,6 +168,272 @@ make prod-backup            # backup manual (ver "Backup e restauração" abaixo
   `make prod-up`: `docker run --rm -v gotardo-prod_ml-data:/data alpine chown -R 1000:1000 /data`
   (sem isso o ML não grava as regras aprendidas; a API segue sem sugestões).
 - Logs com rotação (`10m` × 3 por serviço).
+
+### Alfa com HTTPS pelo Tailscale (acesso pela internet)
+
+O Tailscale cria uma rede privada (a **tailnet**) entre os aparelhos autorizados. Com ele, a alfa
+fica acessível pela internet só para quem você autorizar, em `https://alfa.<sua-tailnet>.ts.net`,
+com certificado válido, sem abrir porta no roteador. O certificado é emitido e renovado sozinho:
+o Caddy o pede ao Tailscale do servidor.
+
+Quem tem acesso:
+
+| Quem | Como entra | Conta no limite do plano grátis | O que alcança |
+| --- | --- | --- | --- |
+| Você | dono da tailnet | sim | tudo, inclusive SSH no servidor |
+| Família | convidada para a sua tailnet | sim (até 6 usuários no total) | só o app (portas 80 e 443 do servidor) |
+| Quem ajuda a testar e desenvolver | recebe **só o servidor** compartilhado | não | só o app (portas 80 e 443 do servidor) |
+
+O plano grátis (Personal) do Tailscale é para uso não comercial.
+
+Antes de começar:
+- Faça a seção inteira de uma vez, na ordem. Cada passo diz o que você deve ver.
+- Se esta for também a primeira subida desta versão no servidor, siga antes as notas de deploy da
+  versão (no PR): backup, `chown` do `ml-data` (a nota "Atualizando um servidor que já rodava a
+  versão com root", acima) e o resto.
+- Você vai precisar:
+  - do terminal do servidor da alfa, com `sudo`, na pasta do projeto (onde fica o `.env`);
+  - de uma conta para entrar no Tailscale (Google, Microsoft, GitHub, Apple ou passkey). A conta
+    que entra primeiro cria a tailnet e vira a dona (Owner);
+  - do painel do Tailscale no navegador: <https://login.tailscale.com/admin>.
+
+Nos comandos abaixo, a pasta do projeto no servidor aparece como `~/Gotardo-Financas`. Se a sua
+for outra, troque nos comandos `cd`.
+
+#### Parte 1. Instalar o Tailscale no servidor
+
+**1.1. Backup.** Entre na pasta do projeto e faça um backup:
+
+```sh
+cd ~/Gotardo-Financas
+make prod-backup
+```
+
+Deve terminar com uma linha `[backup] ok: db/daily/...` (o nome do arquivo e o tamanho).
+
+**1.2. Instalar.** O script oficial detecta a distribuição (Ubuntu, Debian, Fedora e outras) e
+instala o pacote:
+
+```sh
+curl -fsSL https://tailscale.com/install.sh | sh
+```
+
+**1.3. Ligar o serviço e deixá-lo subir junto com o servidor:**
+
+```sh
+sudo systemctl enable --now tailscaled
+systemctl is-active tailscaled
+```
+
+O segundo comando deve mostrar `active`.
+
+**1.4. Entrar na conta e dar o nome `alfa` à máquina:**
+
+```sh
+sudo tailscale up --hostname=alfa
+```
+
+- O comando mostra um endereço `https://login.tailscale.com/a/...`. Abra esse endereço no
+  navegador de qualquer computador, entre com a sua conta e autorize a máquina.
+- O comando termina sozinho quando a máquina estiver autorizada.
+- Use um nome neutro, como `alfa`. Ele aparece no endereço do app e fica registrado em logs
+  públicos de certificados. Nunca ponha nele nome de pessoa ou outro dado sensível.
+
+**1.5. Conferir e anotar o IP Tailscale do servidor:**
+
+```sh
+tailscale status
+tailscale ip -4
+ls -l /var/run/tailscale/tailscaled.sock
+```
+
+- O `tailscale status` mostra uma linha com o nome `alfa`.
+- O `tailscale ip -4` mostra um IP que começa com `100.`. **Anote esse IP**: ele entra na política
+  de acesso (Parte 4).
+- O `ls` tem de mostrar o arquivo `tailscaled.sock`. É por ele que o Caddy pega o certificado. Se
+  ele não existir, o `make prod-up-tailscale` recusa subir.
+
+#### Parte 2. Configurar o painel do Tailscale
+
+**2.1. Ligar o MagicDNS e os certificados HTTPS.** Abra a página **DNS** do painel:
+<https://login.tailscale.com/admin/dns>.
+1. Se aparecer o botão **Enable MagicDNS**, clique nele. Nas tailnets novas, o MagicDNS já vem
+   ligado.
+2. Na seção **HTTPS Certificates**, clique em **Enable HTTPS**.
+3. Confirme o aviso de que os nomes das máquinas e o nome da tailnet vão para um registro público.
+
+**2.2. Impedir que a chave do servidor vença.** Sem isso, depois de 180 dias o servidor sai da
+tailnet e ninguém mais acessa a alfa até você entrar de novo.
+1. Abra a página **Machines**: <https://login.tailscale.com/admin/machines>.
+2. Na linha da máquina `alfa`, clique no menu `…` à direita.
+3. Clique em **Disable Key Expiry**.
+
+**2.3. Pegar o endereço completo do servidor.** No terminal do servidor:
+
+```sh
+cd ~/Gotardo-Financas
+TS_NAME=$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')
+echo "$TS_NAME"
+```
+
+- Deve aparecer algo como `alfa.tail1a2b3c.ts.net`. Esse é o endereço do app.
+- Se o servidor não tiver `python3`: na página **Machines**, clique em `alfa`. O endereço completo
+  aparece na página da máquina. Depois rode `TS_NAME=alfa.tail1a2b3c.ts.net`, com o seu endereço.
+- Faça a Parte 3 **no mesmo terminal**: ela usa a variável `TS_NAME`.
+
+#### Parte 3. Subir a alfa com HTTPS
+
+**3.1. Guardar uma cópia do `.env` atual**, para poder voltar (veja "Voltar ao HTTP" no fim):
+
+```sh
+cp .env ~/gotardo-env-antes-tailscale
+chmod 600 ~/gotardo-env-antes-tailscale
+```
+
+A cópia fica fora da pasta do projeto porque tem senhas.
+
+**3.2. Trocar o `DOMAIN` e tirar a ponte do cookie:**
+
+```sh
+sed -i "s/^DOMAIN=.*/DOMAIN=$TS_NAME/" .env
+sed -i '/^AUTH_COOKIE_INSECURE=/d' .env
+grep -E '^(DOMAIN|AUTH_COOKIE_INSECURE)=' .env
+```
+
+O `grep` deve mostrar **uma linha só**: `DOMAIN=alfa.tail1a2b3c.ts.net`, com o seu endereço, sem
+`https://` e sem ponto no fim.
+
+**3.3. Parar a stack em HTTP e subir a stack com HTTPS.** Os dados ficam nos volumes do Docker.
+Nada é apagado.
+
+```sh
+make prod-down
+make prod-up-tailscale
+make prod-ps
+```
+
+Rode o `make prod-ps` de novo até todos os serviços aparecerem `healthy`. Isso leva de 1 a 2
+minutos. O `caddy` e o `import-worker` não têm healthcheck: neles aparece só `Up`.
+
+**3.4. Testar.** No servidor:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' "https://$TS_NAME/api/v1/health"
+```
+
+- Deve mostrar `200`. O primeiro acesso pode levar alguns segundos, enquanto o Caddy pega o
+  certificado.
+- Se o servidor não encontrar o nome, faça o teste no seu computador com o Tailscale ligado
+  (Parte 5): abra `https://alfa.tail1a2b3c.ts.net` no navegador.
+- Se der erro de certificado, veja os logs do Caddy:
+
+  ```sh
+  docker compose -f compose.prod.yaml -f compose.prod.tailscale.yaml logs caddy | tail -n 50
+  ```
+
+  Confira também se o **Enable HTTPS** do passo 2.1 ficou ligado.
+
+#### Parte 4. Política de acesso
+
+Faça isto **antes** de convidar alguém. A política padrão do Tailscale libera tudo entre todos, e
+isso inclui o SSH do servidor para quem receber o compartilhamento.
+
+1. Abra a página **Access controls**: <https://login.tailscale.com/admin/acls>.
+2. Clique em **JSON editor**.
+3. Copie o conteúdo que está lá para um arquivo no seu computador, como cópia de segurança.
+4. Apague tudo e cole o conteúdo de `deploy/tailscale/policy.hujson`, deste repositório.
+5. Troque `100.x.y.z` pelo IP que você anotou no passo 1.5.
+6. Salve.
+7. Confira na aba **Preview rules**: escolha um usuário da família. Ele deve alcançar só `alfa`,
+   nas portas 80 e 443.
+
+Para desfazer uma mudança na política, use a página **Configuration logs** do painel. Ela permite
+voltar o arquivo a uma data e hora anteriores.
+
+#### Parte 5. Família (convite para a sua tailnet)
+
+**Você**, para cada pessoa:
+1. Abra a página **Users**: <https://login.tailscale.com/admin/users>.
+2. Clique em **Invite external users**.
+3. Escolha um dos jeitos:
+   - Digite o e-mail da pessoa e clique em **Invite**.
+   - Ou abra a aba **Copy invite link**, escolha o papel **Member**, clique em
+     **Generate & copy invite link** e mande o link para a pessoa.
+
+**A pessoa da família:**
+1. Abre o convite no navegador e entra com uma conta (Google, Microsoft, Apple, GitHub ou
+   passkey).
+2. Instala o app do Tailscale no aparelho:
+   - Android: Google Play, app "Tailscale";
+   - iPhone: App Store, app "Tailscale". Na primeira vez, o iPhone pede para permitir uma
+     configuração de VPN: permita;
+   - Windows ou macOS: <https://tailscale.com/download>.
+3. Abre o app do Tailscale, entra com a **mesma conta** do convite e deixa a conexão ligada.
+4. Abre no navegador `https://alfa.tail1a2b3c.ts.net`, com o endereço do passo 2.3.
+5. Entra no app. Para participar da família dentro do app, use o convite da página **Família**,
+   como hoje.
+
+#### Parte 6. Quem ajuda a testar e desenvolver (compartilhamento só do servidor)
+
+Essas pessoas não entram na sua tailnet. Você compartilha só a máquina `alfa`. Elas não contam no
+limite de usuários e não veem nenhum outro aparelho seu. O servidor compartilhado também não
+consegue abrir conexões para os aparelhos delas.
+
+**Você**, para cada pessoa:
+1. Abra a página **Machines**: <https://login.tailscale.com/admin/machines>.
+2. Na linha da máquina `alfa`, clique no menu `…` e em **Share**.
+3. Escolha um dos jeitos:
+   - Aba **Share by email**: digite o e-mail da pessoa e clique em **Share**.
+   - Ou aba **Copy invite link**: clique em **Copy share link** e mande o link só para essa
+     pessoa. Deixe **Reusable link** desligado: assim, cada link serve para uma pessoa só.
+     Trate o link como uma senha. Um link não usado vence em 30 dias.
+
+**A pessoa que vai ajudar:**
+1. Cria uma conta grátis no Tailscale com qualquer login. A conta não precisa usar o e-mail do
+   convite. Quem cria a conta já é dona (Owner) da própria tailnet, e é isso que o Tailscale exige
+   para aceitar o compartilhamento.
+2. Instala o app do Tailscale no aparelho que vai usar (mesmos links da Parte 5) e entra com essa
+   conta.
+3. Abre o link de compartilhamento no navegador e aceita.
+4. Abre `https://alfa.tail1a2b3c.ts.net` com o **endereço completo**. Em máquina compartilhada, o
+   nome curto (`alfa`) não funciona.
+5. Cria uma família própria no app, **só com dados fictícios**. Cada família fica isolada das
+   outras, mas tudo fica guardado no servidor e nos backups.
+
+Para tirar o acesso de alguém: página **Machines**, máquina `alfa`, menu `…`, e revogue o
+compartilhamento dessa pessoa.
+
+#### Parte 7. Depois da troca
+
+- O endereço mudou do IP para o nome `.ts.net`, então todos entram de novo no app uma vez.
+- Quem tinha o app instalado no celular pelo endereço antigo remove esse atalho e instala de novo
+  pelo endereço novo, no menu do navegador: "Instalar app" ou "Adicionar à tela inicial".
+- O modo offline passa a funcionar na alfa, porque o navegador só ativa o service worker em
+  HTTPS.
+- Se mais tarde a família quiser usar o app em casa sem o Tailscale, isso pede outra solução de
+  HTTPS. Converse antes de mexer.
+
+#### Voltar ao HTTP (se precisar)
+
+```sh
+cd ~/Gotardo-Financas
+cp ~/gotardo-env-antes-tailscale .env
+make prod-down
+make prod-up-local
+```
+
+A alfa volta para `http://<IP do servidor>`, com a ponte do cookie. O Tailscale continua instalado
+e não atrapalha.
+
+#### Problemas comuns
+
+| Sintoma | O que conferir |
+| --- | --- |
+| `make prod-up-tailscale` recusa subir | O `DOMAIN` do `.env` termina em `.ts.net` (passo 3.2)? O `ls -l /var/run/tailscale/tailscaled.sock` mostra o arquivo (passo 1.5)? |
+| Erro de certificado no navegador | **Enable HTTPS** ligado (2.1)? Logs do Caddy (3.4)? |
+| A pessoa não abre o endereço | O app do Tailscale está ligado no aparelho dela? Ela aceitou o convite ou o compartilhamento? Está usando o endereço completo? A política (Parte 4) tem o IP certo? |
+| Ninguém acessa, e o servidor aparece desconectado no painel | Rode `tailscale status` no servidor. Se a chave venceu, faça o passo 2.2. Se o servidor não voltar, rode `sudo tailscale up --hostname=alfa` e autorize de novo |
+| Entrou, mas a sessão cai a cada 15 minutos | O navegador está em `http://` em vez de `https://`? |
 
 ### Backup e restauração
 

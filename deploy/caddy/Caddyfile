@@ -1,6 +1,7 @@
 # Gotardo Finanças — proxy HTTPS (Caddy).
-# Certificados automáticos via Let's Encrypt para o domínio público em $DOMAIN.
-# Para uso apenas interno (sem DNS público), adicione `tls internal` no bloco do site.
+# Certificado automático para $DOMAIN: pelo Let's Encrypt num domínio público
+# (make prod-up) ou pelo Tailscale do host num nome .ts.net (make prod-up-tailscale,
+# compose.prod.tailscale.yaml). Sem certificado: Caddyfile.local (make prod-up-local).
 
 (security_headers) {
 	# CSP: 'unsafe-inline' em script-src porque o Next injeta scripts inline e o

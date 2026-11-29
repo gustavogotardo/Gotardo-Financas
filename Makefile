@@ -2,7 +2,7 @@ PY := uv run
 PATH := $(HOME)/.local/bin:$(PATH)
 export PATH
 
-.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup prod-backup-list prod-restore e2e e2e-up e2e-down
+.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-up-tailscale prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup prod-backup-list prod-restore e2e e2e-up e2e-down
 
 help:
 	@echo "Gotardo Finanças — monorepo"
@@ -43,6 +43,7 @@ help:
 	@echo "Produção on-prem (compose.prod.yaml — precisa de .env):"
 	@echo "  prod-up       sobe a stack completa em produção (build + up)"
 	@echo "  prod-up-local sobe a stack em HTTP puro (alfa sem certificado, Caddyfile.local)"
+	@echo "  prod-up-tailscale  sobe a stack com HTTPS pelo Tailscale do host (DOMAIN .ts.net)"
 	@echo "  prod-build    constrói as imagens de produção"
 	@echo "  prod-down     para a stack (mantém os volumes)"
 	@echo "  prod-down-volumes  para e apaga os dados de produção"
@@ -135,6 +136,14 @@ prod-up:
 prod-up-local:
 	$(PROD_COMPOSE) build
 	docker compose -f compose.prod.yaml -f compose.prod.local.yaml up -d --no-build
+
+# Alfa com HTTPS pelo Tailscale do host (README, "Alfa com HTTPS pelo
+# Tailscale"): recusa antes de construir se o DOMAIN não for .ts.net ou se o
+# socket do tailscaled não existir.
+prod-up-tailscale:
+	sh deploy/tailscale/check.sh
+	$(PROD_COMPOSE) build
+	docker compose -f compose.prod.yaml -f compose.prod.tailscale.yaml up -d --no-build
 
 prod-build:
 	$(PROD_COMPOSE) build

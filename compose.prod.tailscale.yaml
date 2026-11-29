@@ -1,0 +1,22 @@
+name: gotardo-prod
+
+# Override da alfa com HTTPS pelo Tailscale (README, "Alfa com HTTPS pelo
+# Tailscale"). Uso: make prod-up-tailscale, com DOMAIN=<maquina>.<tailnet>.ts.net.
+#
+# O Tailscale roda no host. O Caddy continua o único proxy, com o
+# deploy/caddy/Caddyfile de produção (HTTPS e HSTS), e pede o certificado do
+# nome .ts.net ao tailscaled do host pelo socket montado aqui. Sem
+# `tailscale serve` nem Funnel: seriam um segundo proxy (trust proxy = 1 deixaria
+# de valer, e todos dividiriam o IP no limite de tentativas) ou a internet aberta.
+#
+# A imagem oficial do Caddy roda como root, então o tailscaled entrega o
+# certificado sem TS_PERMIT_CERT_UID. Se o Caddy passar a rodar com outro
+# usuário, ponha TS_PERMIT_CERT_UID=<uid> no /etc/default/tailscaled do host.
+#
+# Não repassa AUTH_COOKIE_INSECURE: com HTTPS o cookie de sessão é Secure. A
+# porta 80 continua só para o redirecionamento ao HTTPS.
+
+services:
+  caddy:
+    volumes:
+      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock

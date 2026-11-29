@@ -1,0 +1,17 @@
+// Política de acesso da tailnet da alfa (Gotardo Finanças).
+// Como aplicar: README, seção "Alfa com HTTPS pelo Tailscale", Parte 4.
+// Troque 100.x.y.z pelo IP Tailscale do servidor (`tailscale ip -4` no servidor).
+{
+	"hosts": {
+		// IP Tailscale do servidor da alfa.
+		"alfa": "100.x.y.z",
+	},
+	"grants": [
+		// Dono e admins da tailnet: acesso total, inclusive SSH no servidor.
+		{"src": ["autogroup:admin"], "dst": ["*"], "ip": ["*"]},
+		// Família (membros da tailnet): só o app, nas portas 80 e 443 do servidor.
+		{"src": ["autogroup:member"], "dst": ["alfa"], "ip": ["tcp:80", "tcp:443"]},
+		// Quem recebeu o servidor compartilhado (ajudantes): só o app.
+		{"src": ["autogroup:shared"], "dst": ["alfa"], "ip": ["tcp:80", "tcp:443"]},
+	],
+}
