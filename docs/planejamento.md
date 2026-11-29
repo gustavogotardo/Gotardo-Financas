@@ -321,8 +321,7 @@ família na web, categorização e detecção de anomalias via ML, e PWA
 - **E2.4 — Relatórios v2**: relatórios mensal e anual, exportação CSV.
 - **E2.5 — Testes de frontend**: o `apps/web` ainda não tem testes automatizados.
 - **E4.1 — OCR** (P3, adiado) e **E4.3 — Simulador**.
-- Itens restantes da revisão de 28/11/2026: refresh token em cookie `httpOnly`,
-  exclusão de dados pela LGPD, imagens Docker enxutas e sem root, testes.
+- Itens restantes da revisão de 28/11/2026: exclusão de dados pela LGPD, imagens Docker enxutas e sem root, testes.
 
 ### Ambiente de teste (alfa on-prem)
 

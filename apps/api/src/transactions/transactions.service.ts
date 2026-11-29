@@ -142,38 +142,43 @@ export class TransactionsService {
     const type = dto.type ?? TransactionType.EXPENSE;
     const installmentGroupId = randomUUID();
 
-    return this.prisma.$transaction(async (tx) => {
-      let first: TransactionRecord | undefined;
-      for (let i = 0; i < total; i++) {
-        const installmentNumber = i + 1;
-        const created = await tx.transaction.create({
-          data: {
-            familyId: user.familyId,
-            accountId: dto.accountId,
-            categoryId: dto.categoryId,
-            suggestedCategoryId,
-            envelopeId: dto.envelopeId,
-            incomeSourceId: dto.incomeSourceId,
-            memberId: dto.memberId,
-            description: dto.description,
-            amount: amounts[i]!,
-            type,
-            status: TransactionStatus.PENDING,
-            source: dto.source ?? TransactionSource.MANUAL,
-            paymentMethod: dto.paymentMethod,
-            date: addMonthsUtc(baseDate, i),
-            installmentNumber,
-            installmentTotal: total,
-            installmentGroupId,
-          },
-          include: TX_INCLUDE,
-        });
-        if (installmentNumber === 1) {
-          first = created;
+    // Até 60 parcelas, uma escrita cada: o limite padrão de 5 s da transação
+    // interativa não basta com o banco carregado.
+    return this.prisma.$transaction(
+      async (tx) => {
+        let first: TransactionRecord | undefined;
+        for (let i = 0; i < total; i++) {
+          const installmentNumber = i + 1;
+          const created = await tx.transaction.create({
+            data: {
+              familyId: user.familyId,
+              accountId: dto.accountId,
+              categoryId: dto.categoryId,
+              suggestedCategoryId,
+              envelopeId: dto.envelopeId,
+              incomeSourceId: dto.incomeSourceId,
+              memberId: dto.memberId,
+              description: dto.description,
+              amount: amounts[i]!,
+              type,
+              status: TransactionStatus.PENDING,
+              source: dto.source ?? TransactionSource.MANUAL,
+              paymentMethod: dto.paymentMethod,
+              date: addMonthsUtc(baseDate, i),
+              installmentNumber,
+              installmentTotal: total,
+              installmentGroupId,
+            },
+            include: TX_INCLUDE,
+          });
+          if (installmentNumber === 1) {
+            first = created;
+          }
         }
-      }
-      return first!;
-    });
+        return first!;
+      },
+      { timeout: 15_000 },
+    );
   }
 
   async getById(user: AuthUser, id: string): Promise<TransactionRecord> {
@@ -309,7 +314,7 @@ export class TransactionsService {
 
   private async ensureAccount(user: AuthUser, accountId: string): Promise<void> {
     const account = await this.prisma.account.findFirst({
-      where: { id: accountId, familyId: user.familyId },
+      where: { id: accountId, familyId: user.familyId, deletedAt: null },
     });
     if (!account) {
       throw new NotFoundException('Conta não encontrada');

@@ -332,8 +332,7 @@ export function TransactionsSection({
             ? group.items.filter((tx) => selected.has(tx.id)).length
             : 0;
           const canConfirmSelected =
-            isActive &&
-            group.items.some((tx) => selected.has(tx.id) && tx.status === 'PENDING');
+            isActive && group.items.some((tx) => selected.has(tx.id) && tx.status === 'PENDING');
           const canApplySuggestions =
             isActive && group.items.some((tx) => selected.has(tx.id) && pendingSuggestion(tx));
           const allSelected =

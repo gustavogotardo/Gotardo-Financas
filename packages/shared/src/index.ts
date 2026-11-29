@@ -69,6 +69,7 @@ export enum NotificationType {
   DOCUMENT_PENDING = 'DOCUMENT_PENDING',
   ACCOUNT_DUE = 'ACCOUNT_DUE',
   RECURRING_GENERATED = 'RECURRING_GENERATED',
+  BALANCE_MISMATCH = 'BALANCE_MISMATCH',
 }
 
 export enum NotificationSeverity {

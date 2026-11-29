@@ -2666,8 +2666,8 @@ Atualizado em 28/11/2026, depois da revisão do projeto daquela data.
 
 ### Agora
 
-1. Terminar os itens da revisão de 28/11/2026: saldo inicial e ajustes fora dos
-   relatórios, refresh token em cookie `httpOnly` com detecção de reuso.
+1. ~~Itens da revisão de 28/11/2026: saldo inicial e ajustes fora dos relatórios,
+   refresh token em cookie `httpOnly` com detecção de reuso.~~ Feitos (rodadas 2 e 4).
 2. Cópia do backup para fora do servidor (destino a definir) e backup do bucket de
    documentos.
 

@@ -101,6 +101,7 @@ enum NotificationType {
   DOCUMENT_PENDING
   ACCOUNT_DUE
   RECURRING_GENERATED
+  BALANCE_MISMATCH
 }
 
 enum NotificationSeverity {
@@ -384,16 +385,16 @@ model Transaction {
   updatedAt           DateTime          @updatedAt
   deletedAt           DateTime?
 
-  @@index([familyId])
-  /// GET /transactions: período (from/to) e paginação por data dentro da família.
+  /// GET /transactions e relatórios: período e paginação por data dentro da
+  /// família. Também atende as consultas só por familyId (prefixo).
   @@index([familyId, date])
-  @@index([accountId])
+  /// Extrato da conta, fatura do cartão e deduplicação da importação.
+  @@index([accountId, date])
   @@index([categoryId])
   @@index([suggestedCategoryId])
   @@index([envelopeId])
   @@index([memberId])
   @@index([incomeSourceId])
-  @@index([date])
   @@index([installmentGroupId])
 }
 

@@ -12,15 +12,33 @@ import { GoalsService } from '../goals/goals.service';
 import { invoiceDates } from '../accounts/invoice-dates';
 import { EnvelopesService } from '../envelopes/envelopes.service';
 import { systemAuthUser } from '../common/auth-user';
+import { isoDayInAppTimezone } from '../common/calendar-date';
 
 type FamilyMember = { id: string; mutedNotificationTypes: NotificationType[] };
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Conta cujo saldo gravado não bate com a soma das transações confirmadas. */
+export type BalanceMismatch = {
+  accountId: string;
+  familyId: string;
+  name: string;
+  balance: string;
+  expected: string;
+};
+
+type BalanceMismatchRow = {
+  accountId: string;
+  familyId: string;
+  name: string;
+  balance: Prisma.Decimal;
+  expected: Prisma.Decimal;
+};
+
 /**
- * Gera notificações periódicas (§2.15/§19 da especificação técnica) para 4 dos
- * 7 `NotificationType`: BUDGET_EXCEEDED, GOAL_AT_RISK, ACCOUNT_DUE e
- * DOCUMENT_PENDING. ANOMALY_DETECTED, DUPLICATE_DETECTED e RECURRING_GENERATED
+ * Gera notificações periódicas (§2.15/§19 da especificação técnica):
+ * BUDGET_EXCEEDED, GOAL_AT_RISK, ACCOUNT_DUE e DOCUMENT_PENDING a cada hora, e
+ * BALANCE_MISMATCH na conferência diária do saldo (`auditBalances`). ANOMALY_DETECTED, DUPLICATE_DETECTED e RECURRING_GENERATED
  * ficam fora do escopo desta etapa (sem motor de execução de recorrências
  * ainda, e sem os checks de anomalia/duplicidade implementados).
  */
@@ -37,6 +55,73 @@ export class NotificationsCheckerService {
   @Cron(CronExpression.EVERY_HOUR)
   async handleCron(): Promise<void> {
     await this.runChecks();
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async handleBalanceAudit(): Promise<void> {
+    await this.auditBalances();
+  }
+
+  /**
+   * Conferência diária do saldo: compara `Account.balance` com a soma das
+   * transações confirmadas e não excluídas pela mesma regra de `balanceDelta`
+   * (INCOME soma, EXPENSE subtrai; ajustes entram, porque também movem o
+   * saldo). Divergência vira log de aviso e notificação para os OWNERs da
+   * família, uma por conta e por dia. Nunca corrige o saldo sozinha.
+   * `familyIds` restringe a conferência (testes, reconferência manual).
+   */
+  async auditBalances(now: Date = new Date(), familyIds?: string[]): Promise<BalanceMismatch[]> {
+    const rows = await this.prisma.$queryRaw<BalanceMismatchRow[]>(Prisma.sql`
+      SELECT a.id AS "accountId", a."familyId", a.name, a.balance,
+             COALESCE(SUM(CASE t.type WHEN 'INCOME' THEN t.amount
+                                      WHEN 'EXPENSE' THEN -t.amount
+                                      ELSE 0 END), 0) AS expected
+      FROM "Account" a
+      LEFT JOIN "Transaction" t
+        ON t."accountId" = a.id AND t."deletedAt" IS NULL AND t.status = 'CONFIRMED'
+      WHERE a."deletedAt" IS NULL
+        ${familyIds ? Prisma.sql`AND a."familyId" IN (${Prisma.join(familyIds)})` : Prisma.empty}
+      GROUP BY a.id
+      HAVING a.balance <> COALESCE(SUM(CASE t.type WHEN 'INCOME' THEN t.amount
+                                                   WHEN 'EXPENSE' THEN -t.amount
+                                                   ELSE 0 END), 0)
+      ORDER BY a."familyId", a.id
+    `);
+    const day = isoDayInAppTimezone(now);
+    for (const row of rows) {
+      this.logger.warn(
+        `Saldo divergente na conta ${row.accountId} (família ${row.familyId}): ` +
+          `gravado ${row.balance.toString()}, soma das transações ${row.expected.toString()}`,
+      );
+      const owners = await this.prisma.user.findMany({
+        where: { familyId: row.familyId, role: 'OWNER' },
+        select: { id: true, mutedNotificationTypes: true },
+      });
+      await this.createIfNotDuplicate(
+        owners,
+        row.familyId,
+        NotificationType.BALANCE_MISMATCH,
+        `BALANCE_MISMATCH:${row.accountId}:${day}`,
+        'Saldo da conta não confere',
+        `O saldo de "${row.name}" (${this.formatBrl(row.balance)}) não bate com a soma das ` +
+          `transações confirmadas (${this.formatBrl(row.expected)}). Confira e ajuste o saldo ` +
+          'se for o caso: nada foi corrigido automaticamente.',
+        NotificationSeverity.WARNING,
+        '/dashboard',
+        {
+          accountId: row.accountId,
+          balance: row.balance.toString(),
+          expected: row.expected.toString(),
+        },
+      );
+    }
+    return rows.map((row) => ({
+      accountId: row.accountId,
+      familyId: row.familyId,
+      name: row.name,
+      balance: row.balance.toString(),
+      expected: row.expected.toString(),
+    }));
   }
 
   /**

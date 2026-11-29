@@ -173,6 +173,7 @@ const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   DOCUMENT_PENDING: 'Importação pendente',
   ACCOUNT_DUE: 'Fatura vencendo',
   RECURRING_GENERATED: 'Recorrência gerada',
+  BALANCE_MISMATCH: 'Saldo divergente',
 };
 
 export function notificationTypeLabel(type: string): string {

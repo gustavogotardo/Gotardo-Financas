@@ -2,7 +2,23 @@
 # Certificados automáticos via Let's Encrypt para o domínio público em $DOMAIN.
 # Para uso apenas interno (sem DNS público), adicione `tls internal` no bloco do site.
 
+(security_headers) {
+	# CSP: 'unsafe-inline' em script-src porque o Next injeta scripts inline e o
+	# projeto não usa nonce (pendência: CSP com nonce via proxy do Next).
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		-Server
+	}
+}
+
 {$DOMAIN} {
+	import security_headers
+
 	encode gzip
 
 	handle /api/v1/* {

@@ -108,7 +108,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     }
     const ext = extname(file.originalname).replace('.', '').toLowerCase();
     if (!ALLOWED_EXTENSIONS.has(ext)) {
-      throw new BadRequestException('Formato não suportado (use OFX/QFX, CSV ou XLSX)');
+      throw new BadRequestException(
+        'Formato não suportado (use OFX/QFX, CSV, XLSX ou PDF do Itaú)',
+      );
     }
     await this.ensureAccount(user, accountId);
 
@@ -245,10 +247,10 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
 
   private async ensureAccount(user: AuthUser, accountId: string): Promise<void> {
     const account = await this.prisma.account.findFirst({
-      where: { id: accountId, familyId: user.familyId },
+      where: { id: accountId, familyId: user.familyId, deletedAt: null },
     });
     if (!account) {
-      throw new BadRequestException('Conta não encontrada');
+      throw new NotFoundException('Conta não encontrada');
     }
   }
 

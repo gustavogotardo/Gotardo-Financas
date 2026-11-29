@@ -116,8 +116,8 @@ e no §23 de [docs/especificacao-tecnica.md](docs/especificacao-tecnica.md).
   healthcheck, CI no GitHub Actions, período e paginação em `GET /transactions`,
   Next 16 com React 19.
 
-**Próximos passos**: os itens restantes da revisão de 28/11/2026 (refresh token em
-cookie, exclusão de dados pela LGPD, imagens Docker, testes) e os épicos em aberto:
+**Próximos passos**: os itens restantes da revisão de 28/11/2026 (exclusão de dados
+pela LGPD, imagens Docker, testes) e os épicos em aberto:
 E2.4 (relatórios mensal/anual e exportação CSV), E2.5 (testes de frontend), E4.1 (OCR,
 prioridade P3) e E4.3 (simulador). Ver §30 de `docs/especificacao-tecnica.md`.
 
