@@ -213,7 +213,8 @@ export class AuthService {
       familyId: user.familyId,
       role: user.role,
     };
-    const accessToken = await this.jwt.signAsync(payload, { expiresIn: accessTtl });
+    const accessTtlMs = parseDuration(accessTtl);
+    const accessToken = await this.jwt.signAsync(payload, { expiresIn: accessTtlMs / 1000 });
     const refreshToken = randomToken(48);
     const refreshMaxAgeMs = parseDuration(refreshTtl);
     const refreshTokenId = (
@@ -227,7 +228,7 @@ export class AuthService {
     ).id;
     return {
       accessToken,
-      expiresIn: parseDuration(accessTtl),
+      expiresIn: accessTtlMs,
       refreshToken,
       refreshTokenId,
       refreshMaxAgeMs,

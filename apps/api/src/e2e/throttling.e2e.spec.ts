@@ -1,6 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
-import { ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import request from 'supertest';
@@ -10,6 +10,7 @@ import { AuthModule } from '../auth/auth.module';
 import { ThrottlingModule } from '../common/throttling.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { configureHttpApp } from '../common/http-app';
 
 process.env.DATABASE_URL =
   'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
@@ -41,11 +42,10 @@ describe('Limite de tentativas (e2e)', () => {
       ],
     }).compile();
 
-    app = moduleRef.createNestApplication();
-    app.setGlobalPrefix('api/v1');
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
-    );
+    // Mesma configuração HTTP do main.ts, inclusive o trust proxy.
+    const expressApp = moduleRef.createNestApplication<NestExpressApplication>();
+    configureHttpApp(expressApp);
+    app = expressApp;
     await app.init();
     prisma = moduleRef.get(PrismaService);
 
@@ -81,5 +81,25 @@ describe('Limite de tentativas (e2e)', () => {
     expect((blocked.body as { message?: string }).message).toBe(
       'Muitas tentativas. Aguarde um minuto e tente de novo.',
     );
+  });
+
+  it('atrás do proxy, o limite conta pelo IP do cliente em X-Forwarded-For', async () => {
+    const loginFrom = (ip: string) =>
+      request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', ip)
+        .send({ email, password });
+
+    // O teste anterior esgotou o limite do IP da conexão (o "proxy"); cada
+    // cliente atrás dele tem a sua própria cota.
+    for (let i = 1; i <= 10; i++) {
+      expect((await loginFrom('203.0.113.10')).status).toBe(200);
+    }
+    expect((await loginFrom('203.0.113.10')).status).toBe(429);
+    expect((await loginFrom('203.0.113.20')).status).toBe(200);
+
+    // Só o último salto conta (trust proxy = 1): um valor forjado à esquerda
+    // não dá uma cota nova a quem já foi bloqueado.
+    expect((await loginFrom('198.51.100.99, 203.0.113.10')).status).toBe(429);
   });
 });
