@@ -10,3 +10,14 @@ allowBuilds:
   argon2: true
   msgpackr-extract: true
   prisma: true
+
+# Correções de segurança dentro da mesma major que o Express 4 do NestJS 10 usa
+# (pnpm audit --prod). Saem com o NestJS 11 (revisão g2).
+# - proxy-addr: falsificação de IP no `trust proxy` (crítica; o main.ts usa trust proxy 1).
+# - multer: negação de serviço no upload multipart (upload de extratos).
+# - body-parser e qs: negação de serviço no parse do corpo e da query.
+overrides:
+  proxy-addr: ^2.0.8
+  multer: ^2.5.0
+  body-parser: ^1.20.9
+  qs: ^6.16.1
