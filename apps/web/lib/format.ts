@@ -12,6 +12,14 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString('pt-BR');
 }
 
+/**
+ * Valor digitado num campo de dinheiro: aceita vírgula decimal ("1500,75"),
+ * como o teclado pt-BR manda. Vazio vale 0; texto que não é número dá NaN.
+ */
+export function parseDecimalInput(raw: string): number {
+  return Number(raw.trim().replace(',', '.'));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

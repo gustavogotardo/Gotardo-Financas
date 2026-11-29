@@ -47,9 +47,7 @@ export function ProjectionChart({ refreshToken }: Props) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    apiFetch<ProjectionResponse>(
-      `/api/v1/reports/projection?scenario=${scenario}&months=${months}`,
-    )
+    apiFetch<ProjectionResponse>(`/api/v1/reports/projection?scenario=${scenario}&months=${months}`)
       .then((result) => {
         if (!cancelled) setProjection(result);
       })

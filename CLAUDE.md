@@ -28,6 +28,8 @@ pnpm format          # prettier --write .
 pnpm --filter @gotardo/api test
 pnpm --filter @gotardo/api test -- accounts.controller   # single test file/pattern (jest)
 pnpm --filter @gotardo/web lint
+pnpm --filter @gotardo/web test        # Vitest + Testing Library (jsdom), apps/web/test/*.test.ts(x)
+pnpm --filter @gotardo/api test:calc-coverage   # unit tests of the calculation functions/parsers, 90% threshold
 
 # Prisma (packages/db)
 pnpm --filter @gotardo/db db:migrate   # new dev migration

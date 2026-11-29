@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { apiFetch, type AccountRecord, type CreateAccountInput } from '@/lib/api';
-import { accountTypeLabel } from '@/lib/format';
+import { accountTypeLabel, parseDecimalInput } from '@/lib/format';
 import { Button, Card, ErrorBox, Field, Input, Select } from './ui';
 
 const ACCOUNT_TYPES = ['CHECKING', 'SAVINGS', 'INVESTMENT', 'CASH', 'CREDIT_CARD'];
@@ -38,7 +38,7 @@ export function AccountForm({ account, onDone, onCancel }: Props) {
       // O saldo inicial vai junto na criação: a API cria a conta e a transação
       // "Saldo inicial" (source ADJUSTMENT, fora dos relatórios) no mesmo
       // $transaction.
-      const openingValue = Number(openingBalance.replace(',', '.'));
+      const openingValue = parseDecimalInput(openingBalance);
       await apiFetch(isEdit ? `/api/v1/accounts/${accountId}` : '/api/v1/accounts', {
         method: isEdit ? 'PATCH' : 'POST',
         body: JSON.stringify({

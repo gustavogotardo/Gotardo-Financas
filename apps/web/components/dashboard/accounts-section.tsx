@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { apiFetch, type AccountRecord } from '@/lib/api';
-import { accountTypeLabel, brl } from '@/lib/format';
+import { accountTypeLabel, brl, parseDecimalInput } from '@/lib/format';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
 import { AccountForm } from '@/components/account-form';
 import { InvoiceView } from '@/components/invoice-view';
@@ -35,7 +35,7 @@ function BalanceAdjustForm({
 
   async function onSubmit() {
     setError(null);
-    const target = Number(value.replace(',', '.'));
+    const target = parseDecimalInput(value);
     if (Number.isNaN(target)) {
       setError('Informe um valor numérico válido.');
       return;
