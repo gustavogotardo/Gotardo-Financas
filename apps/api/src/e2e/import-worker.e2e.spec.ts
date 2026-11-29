@@ -128,19 +128,25 @@ describe('Worker de importação em processo separado (e2e)', () => {
   });
 
   afterAll(async () => {
-    await expectBalancesConsistent(prisma, createdFamilies);
-    await worker?.close();
-    await prisma.$transaction([
-      prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
-      prisma.document.deleteMany({ where: { familyId: { in: createdFamilies } } }),
-      prisma.account.deleteMany({ where: { familyId: { in: createdFamilies } } }),
-      prisma.refreshToken.deleteMany({ where: { user: { familyId: { in: createdFamilies } } } }),
-      prisma.user.deleteMany({ where: { familyId: { in: createdFamilies } } }),
-      prisma.family.deleteMany({ where: { id: { in: createdFamilies } } }),
-    ]);
-    await app.close();
-    for (const key of ['REDIS_URL', 'IMPORT_WORKER', 'IMPORT_PARSE_TIMEOUT_MS']) {
-      delete process.env[key];
+    // Worker (BullMQ) e Queue da API seguram conexões ao Redis: fecham mesmo que
+    // a invariante ou a limpeza falhe, senão o Jest avisa "worker process has
+    // failed to exit gracefully" (revisão #d3).
+    try {
+      await expectBalancesConsistent(prisma, createdFamilies);
+      await prisma.$transaction([
+        prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
+        prisma.document.deleteMany({ where: { familyId: { in: createdFamilies } } }),
+        prisma.account.deleteMany({ where: { familyId: { in: createdFamilies } } }),
+        prisma.refreshToken.deleteMany({ where: { user: { familyId: { in: createdFamilies } } } }),
+        prisma.user.deleteMany({ where: { familyId: { in: createdFamilies } } }),
+        prisma.family.deleteMany({ where: { id: { in: createdFamilies } } }),
+      ]);
+    } finally {
+      await worker?.close();
+      await app.close();
+      for (const key of ['REDIS_URL', 'IMPORT_WORKER', 'IMPORT_PARSE_TIMEOUT_MS']) {
+        delete process.env[key];
+      }
     }
   });
 
