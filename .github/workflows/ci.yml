@@ -10,7 +10,7 @@
 #
 # O `pnpm test` roda pelo Turbo os testes da API (Jest) e os da web (Vitest +
 # Testing Library, jsdom). Os testes de ponta a ponta (Playwright, apps/e2e)
-# ficam no job `e2e`, por enquanto só manual (workflow_dispatch).
+# ficam no job `e2e`, que roda em todo PR (e também pelo "Run workflow").
 name: CI
 
 # Push só na main: numa branch com PR aberto, o pull_request já roda; com
@@ -90,12 +90,10 @@ jobs:
       - run: pnpm --filter @gotardo/api test:calc-coverage
 
   # Playwright contra a stack de produção em HTTP local (make e2e-up: projeto
-  # gotardo-e2e, Caddy na 8180). Manual por enquanto: o job não foi rodado nos
-  # runners do GitHub ainda (a branch não teve push). Depois de uma rodada verde
-  # pelo "Run workflow", tirar o `if` faz o job rodar em todo PR.
+  # gotardo-e2e, Caddy na 8180). Roda em todo PR, em push na main e pelo
+  # "Run workflow".
   e2e:
     name: E2E (Playwright, Chromium)
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
