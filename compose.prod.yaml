@@ -137,7 +137,10 @@ services:
     mem_limit: 768m
     command: ['node', 'dist/worker.js']
     environment:
-      NODE_OPTIONS: --max-old-space-size=576
+      # A leitura do arquivo roda numa thread com heap próprio (até
+      # IMPORT_PARSE_MAX_OLD_GENERATION_MB, 256 por padrão): 384 + 256 cabem nos
+      # 768m com folga, e a thread estourada falha o job em vez de o container.
+      NODE_OPTIONS: --max-old-space-size=384
       DATABASE_URL: postgresql://${POSTGRES_USER:-gotardo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gotardo}?schema=public
       REDIS_URL: redis://redis:6379
       MINIO_ENDPOINT: minio:9000
