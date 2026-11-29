@@ -454,6 +454,13 @@ function dispatchSessionExpired(): void {
 
 const REFRESH_LOCK_KEY = 'gotardo.refresh-lock';
 const REFRESH_LOCK_TTL_MS = 8000;
+/**
+ * Quanto a aba espera, depois de um refresh recusado, pelo token que outra aba
+ * possa estar gravando. Na corrida entre abas a API troca o cookie para uma e
+ * dá 401 à outra (janela de tolerância, sem revogar), e esse 401 pode chegar
+ * antes de a vencedora gravar o token novo.
+ */
+const LOST_RACE_WAIT_MS = 2000;
 
 function tryAcquireRefreshLock(): boolean {
   if (typeof window === 'undefined') return true;
@@ -480,14 +487,17 @@ function releaseRefreshLock(): void {
 }
 
 /** A aba que perdeu a corrida espera a vencedora gravar um access token novo. */
-function waitForRotatedTokens(previous: AuthTokens): Promise<AuthTokens> {
+function waitForRotatedTokens(
+  previous: AuthTokens,
+  timeoutMs = REFRESH_LOCK_TTL_MS,
+): Promise<AuthTokens> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const check = () => {
       const tokens = getTokens();
       if (tokens && tokens.accessToken !== previous.accessToken) {
         resolve(tokens);
-      } else if (Date.now() - started > REFRESH_LOCK_TTL_MS) {
+      } else if (Date.now() - started > timeoutMs) {
         reject(new ApiError(401, 'Sessão expirada. Faça login novamente.'));
       } else {
         setTimeout(check, 120);
@@ -516,11 +526,10 @@ async function refreshTokens(): Promise<AuthTokens> {
       });
       if (!res.ok) {
         // Outra aba pode ter renovado nesse meio-tempo (a API dá 401 ao cookie
-        // já trocado): vale o access token novo que ela gravou.
-        const tokens = getTokens();
-        if (tokens && tokens.accessToken !== current.accessToken) {
-          return tokens;
-        }
+        // já trocado): vale o access token novo que ela gravou, ou que ainda
+        // vai gravar logo em seguida.
+        const rotated = await waitForRotatedTokens(current, LOST_RACE_WAIT_MS).catch(() => null);
+        if (rotated) return rotated;
         setTokens(null);
         dispatchSessionExpired();
         throw new ApiError(401, 'Sessão expirada. Faça login novamente.');

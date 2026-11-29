@@ -137,6 +137,29 @@ describe('renovação (401 → refresh → nova tentativa)', () => {
     expect(authHeader(fetchMock.mock.calls.at(-1))).toBe('Bearer da-outra-aba');
   });
 
+  it('refresh recusado antes de a outra aba gravar o token: espera o token dela, sem derrubar a sessão', async () => {
+    // Corrida entre abas: a API troca o cookie para a aba A e dá 401 (janela de
+    // tolerância) para a B; a resposta da B chega antes de a A gravar o token.
+    const api = await loadApi();
+    storeTokens('vencido');
+    const fetchMock = mockFetch((url, init) => {
+      if (url.endsWith('/refresh')) {
+        setTimeout(() => storeTokens('da-aba-a'), 400);
+        return json({ message: 'Token inválido' }, 401);
+      }
+      return authHeader([url, init]) === 'Bearer da-aba-a' ? json({ ok: true }) : json({}, 401);
+    });
+    const expired = vi.fn();
+    window.addEventListener('gotardo:session-expired', expired);
+    try {
+      await expect(api.apiFetch('/api/v1/accounts')).resolves.toEqual({ ok: true });
+    } finally {
+      window.removeEventListener('gotardo:session-expired', expired);
+    }
+    expect(expired).not.toHaveBeenCalled();
+    expect(authHeader(fetchMock.mock.calls.at(-1))).toBe('Bearer da-aba-a');
+  });
+
   it('sem sessão, um 401 não tenta renovar', async () => {
     const api = await loadApi();
     const fetchMock = mockFetch(() => json({ message: 'Faça login' }, 401));
