@@ -149,4 +149,14 @@ Accepted by the user on 2026-11-29 (no `pnpm.overrides`: overriding transitive d
 | deepmerge-ts, effect | `@gotardo/db > @prisma/client > prisma > @prisma/config` | Prisma CLI config loading (`migrate deploy` at startup), no external data |
 | source-map-js | `next > postcss` | Web build only |
 
-Anything not in this table (a new advisory, or a known one on a new path) is not accepted: report it and ask.
+Also accepted by the user on 2026-11-29, from the audit of that day (19 critical/high: 2 critical and 9 high besides the 8 above). All are in dev/test tooling (`devDependencies` of `apps/api` or the root): the API image is built with `pnpm deploy --prod` and the web image is the standalone output, so none of them is in a production image (checked by searching the built images' `node_modules`). The new cycle updates `ts-jest` and `@nestjs/cli`:
+
+| Package | Path | Why it isn't reachable |
+| --- | --- | --- |
+| handlebars (2 critical) | `ts-jest > handlebars` | Jest transform at test time only, templates are fixed |
+| fast-uri (5 advisories) | `@nestjs/cli > @angular-devkit/* > ajv(-formats) > fast-uri` | Nest CLI schema validation at build/dev time |
+| js-yaml | `jest > … > @istanbuljs/load-nyc-config`, `eslint > @eslint/eslintrc` | Reads the repo's own config files |
+| brace-expansion (2 advisories, new paths) | `eslint > minimatch`, `typescript-eslint > … > typescript-estree > minimatch` | Lint globs come from the repo's config |
+| source-map-js (new path) | `@nestjs/cli > webpack > terser-webpack-plugin > postcss` | Build tooling, the Nest build uses `tsc` |
+
+Anything not in these tables (a new advisory, or a known one on a new path) is not accepted: report it and ask.
