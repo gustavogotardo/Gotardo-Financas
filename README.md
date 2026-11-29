@@ -39,7 +39,7 @@ services/
 
 - Node.js >= 20
 - pnpm >= 9
-- Python >= 3.11
+- Python 3.14 (o `uv sync` usa o `.python-version` de cada serviço)
 - uv (para os serviços Python)
 
 ## Comandos
@@ -124,7 +124,8 @@ prioridade P3) e E4.3 (simulador). Ver §30 de `docs/especificacao-tecnica.md`.
 ## Deploy on-prem (E0.12 — marco ALFA)
 
 Stack de produção via Docker Compose (`compose.prod.yaml`): postgres, redis,
-minio, api, web, ml e proxy HTTPS (Caddy) com backups automáticos de banco.
+minio, api, import-worker, web, ml e proxy HTTPS (Caddy) com backups automáticos de banco.
+Todas as imagens próprias rodam sem root (uid 1000) e as de terceiros estão fixadas por digest.
 
 ```sh
 cp .env.example .env        # defina DOMAIN e segredos/senhas fortes
@@ -135,7 +136,14 @@ make prod-backup            # backup manual (ver "Backup e restauração" abaixo
 
 - HTTPS automático via Let's Encrypt para o domínio em `DOMAIN`; para rede
   interna, adicione `tls internal` em `deploy/caddy/Caddyfile`.
-- Migrações aplicadas no start da API (`prisma migrate deploy`).
+- Migrações aplicadas no start da API (`prisma migrate deploy`); o `import-worker`
+  só sobe depois da API saudável.
+- Importações: a API só enfileira (`IMPORT_WORKER=external`); o `import-worker`
+  (mesma imagem, `node dist/worker.js`) lê os arquivos, com até 60 s por arquivo.
+- **Atualizando um servidor que já rodava a versão com root:** o volume `ml-data`
+  foi criado pelo root, e o ML agora roda como uid 1000. Uma vez, antes do
+  `make prod-up`: `docker run --rm -v gotardo-prod_ml-data:/data alpine chown -R 1000:1000 /data`
+  (sem isso o ML não grava as regras aprendidas; a API segue sem sugestões).
 - Logs com rotação (`10m` × 3 por serviço).
 
 ### Backup e restauração

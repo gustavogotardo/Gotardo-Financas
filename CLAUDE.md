@@ -34,15 +34,17 @@ pnpm --filter @gotardo/db db:migrate   # new dev migration
 pnpm --filter @gotardo/db db:deploy    # apply migrations (prod)
 pnpm --filter @gotardo/db db:studio
 
-# API e2e tests only need the test stack's Postgres + a gotardo_test database
+# API e2e tests need the test stack's Postgres (gotardo_test database) and, for import-worker.e2e, its Redis (:6380)
 make test-up           # test stack (compose.test.yaml: postgres :5433, redis :6380, minio :9100) — required before test-db-setup
 make test-db-setup     # creates gotardo_test db on the test postgres and applies migrations (execs into gotardo-test-postgres-1)
 # then: pnpm --filter @gotardo/api test  (src/e2e/*.e2e.spec.ts run via the same jest config, testTimeout 30s)
-# The specs hard-code DATABASE_URL (:5433) and set neither REDIS_URL nor MINIO_ENDPOINT, so the import
-# queue runs inline and StorageService writes to the local disk — the dev stack (make infra-up) is not needed.
+# The specs hard-code DATABASE_URL (:5433); only import-worker.e2e sets REDIS_URL (redis://localhost:6380), so the
+# other specs process imports inline. No spec sets MINIO_ENDPOINT, so StorageService writes to the local disk —
+# the dev stack (make infra-up) is not needed.
 
-# Python services (services/ml, services/ocr — managed with uv)
-make py-install
+# Python services (services/ml, services/ocr — managed with uv, versions locked in each uv.lock,
+# Python from .python-version = 3.14, same as the images and CI; dev tools are a [dependency-groups] dev)
+make py-install        # uv sync --frozen in each service; update deps with `uv lock --upgrade` there
 make py-test
 make py-lint
 
@@ -55,9 +57,9 @@ make prod-backup-list
 make prod-restore BACKUP=latest   # stops api/web, pg_restore --clean, starts them again (README "Backup e restauração")
 ```
 
-CI: `.github/workflows/ci.yml` runs on every PR/push — `pnpm install --frozen-lockfile`, lint, typecheck, `prisma migrate deploy` + `pnpm test` against a Postgres service on :5433 (credentials from `.env.test`), and `make py-install py-lint py-test` on Python 3.11. When specs start using Redis/MinIO, add them to the workflow (Silo needs `server /data`, so it can't be a `services:` entry).
+CI: `.github/workflows/ci.yml` runs on every PR/push — `pnpm install --frozen-lockfile`, lint, typecheck, `prisma migrate deploy` + `pnpm test` against a Postgres service on :5433 (credentials from `.env.test`), and `make py-install py-lint py-test` on Python 3.14. The Node job also runs a Redis service on :6380 (import-worker.e2e). If specs start using MinIO, add it as a `docker run` step (Silo needs `server /data`, so it can't be a `services:` entry). `.github/dependabot.yml` proposes weekly digest (docker, docker-compose), npm and actions updates; it ignores major tags for postgres/redis/node, Python minor/major and NestJS majors.
 
-Node >= 20, pnpm >= 9, Python >= 3.11 required. Copy `.env.example` to `.env` (repo root) before running `make infra-up`.
+Node >= 20, pnpm >= 9, Python 3.14 required. Copy `.env.example` to `.env` (repo root) before running `make infra-up`.
 
 The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` in `app.module.ts`) and the `@gotardo/db` scripts (`db:migrate`/`db:deploy`/`db:studio`, via `dotenv-cli`) load it explicitly because their cwd is `apps/api` / `packages/db`. Turborepo runs tasks in strict env mode (no `env`/`passThroughEnv` in `turbo.json`), so exporting variables in your shell does **not** reach `pnpm dev` — rely on the `.env` file. MinIO images come from `pgsty/silo` / `pgsty/mc` (Silo, the community fork of MinIO, AGPL-3.0), pinned by tag + digest in all compose files and `deploy/backup/Dockerfile` — the official `minio/*` images are gone from both Docker Hub and quay.io (401), and `dl.min.io` returns 410. Silo keeps the `MINIO_*` env vars, the `server` command and `/minio/health/live`; bump all four references together.
 
@@ -72,6 +74,7 @@ The single `.env` lives at the repo root. The API (`ConfigModule` `envFilePath` 
 - `services/ocr` — FastAPI skeleton, deferred feature (P3), health endpoint only.
 - `apps/api/src/family` — family (tenant) settings, member roles, and invitations (token-based, `randomToken`, 7-day expiry). `apps/web/app/familia` is its UI.
 - Other API domain modules: `goals` (financial goals, UI at `apps/web/app/metas`), `notifications` (periodic checker + API), `debts`, `income-sources`, `reports` (cash flow, categories, envelopes, payment methods, anomalies, health indicators, balance projection, account statement).
+- Production images: the root `Dockerfile` has targets `api` (`pnpm deploy --prod --legacy`, Prisma client generated inside it, Prisma CLI for `migrate deploy` on start — which is why `prisma` and `@prisma/client` are direct API dependencies) and `web` (`output: 'standalone'` with `outputFileTracingRoot` at the repo root; listens on IPv4 only, so healthchecks use `127.0.0.1`). `services/{ml,ocr}/Dockerfile` use `uv sync --frozen --no-dev`. Every image runs as uid 1000; third-party images are pinned by digest with the tag in a comment (Dockerfiles, all compose files, CI). `compose.prod.yaml` sets `mem_limit` (Node gets `--max-old-space-size` at ~75%), `init: true` where PID 1 would be `sh`, and names images `${IMAGE_PREFIX:-gotardo-prod}-*`; OCR runs only with `--profile ocr`.
 - `deploy/` — Caddy config (only service exposed to the network; the `security_headers` snippet sets HSTS (HTTPS file only), CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` and drops `Server` — keep `Caddyfile` and `Caddyfile.local` in sync; the CSP allows `'unsafe-inline'` scripts because Next injects inline scripts without a nonce) and the backup image (`backup.sh`, `restore.sh`, `healthcheck.sh`).
 
 Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, so workspace-local commands generally still need `@gotardo/db` and `@gotardo/shared` built first (`pnpm build` at the root handles this; running `pnpm --filter @gotardo/api dev` alone assumes those are already built).
@@ -98,7 +101,7 @@ Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, 
 - `GET /transactions` is paginated and never returns a whole family: `ListTransactionsQueryDto` (`from`/`to` days, inclusive, `memberId`, `cursor`, `limit` default 200, max 500). The body is still a plain array (one page); when there are more rows the `X-Next-Cursor` header carries the next `cursor` (keyset on `(date, id)`, `transactions-cursor.ts`). The dashboard asks only for the displayed month and follows the cursor with `apiFetchAllPages` (`lib/api.ts`).
 
 ### Imports & ML integration
-- `apps/api/src/imports` parses uploaded OFX/CSV/XLSX bank statements, plus Itaú's PDF statement specifically (`parsers/pdf-itau.ts`, via `pdf2json` — text-embedded PDFs only, one parser per bank, no other bank supported yet) (`ALLOWED_EXTENSIONS`, 5MB cap) into `Document` + `Transaction(source: IMPORT, status: REVIEW/PENDING)` records, using BullMQ (`Queue`/`Worker`, backed by Redis) for async processing and MinIO (`storage.service.ts`) for the raw file. Both are optional: without `REDIS_URL` the import is processed inline, and without `MINIO_ENDPOINT` the file goes to a local temp folder (this is what the e2e specs exercise).
+- `apps/api/src/imports` parses uploaded OFX/CSV/XLSX bank statements, plus Itaú's PDF statement specifically (`parsers/pdf-itau.ts`, via `pdf2json` — text-embedded PDFs only, one parser per bank, no other bank supported yet) (`ALLOWED_EXTENSIONS`, 5MB cap) into `Document` + `Transaction(source: IMPORT, status: REVIEW/PENDING)` records, using BullMQ (`Queue`/`Worker`, backed by Redis) for async processing and MinIO (`storage.service.ts`) for the raw file. Both are optional: without `REDIS_URL` the import is processed inline, and without `MINIO_ENDPOINT` the file goes to a local temp folder (this is what most e2e specs exercise). With `REDIS_URL` the API enqueues, and the `Worker` runs in the same process unless `IMPORT_WORKER=external` (production): then `src/worker.ts` (`WorkerModule`, `createApplicationContext`, the `import-worker` compose service on the API image) consumes the queue. Reading a file is capped by `IMPORT_PARSE_TIMEOUT_MS` (60 s): past it the job fails with a clear message (XLSX/PDF are interrupted; CSV/OFX are synchronous and small).
 - `MlClient` (`apps/api/src/ml/ml.client.ts`) calls the Python `services/ml` FastAPI service over HTTP for category suggestions and anomaly flags. It is soft-fail by design: unset `ML_URL`, network errors, timeouts, or non-2xx responses all degrade to "no suggestion" rather than throwing — never make this a hard dependency when touching import/categorization code.
 - `Transaction.suggestedCategoryId` (ML's guess) is separate from `Transaction.categoryId` (confirmed); a suggestion never auto-writes the confirmed category.
 

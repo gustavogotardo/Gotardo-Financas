@@ -1,6 +1,13 @@
+import { fileURLToPath } from 'node:url';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Imagem de produção (apps/web/Dockerfile): servidor mínimo em
+  // .next/standalone/apps/web/server.js, com só os node_modules rastreados. A
+  // raiz do rastreamento é a do monorepo, para incluir @gotardo/shared.
+  output: 'standalone',
+  outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   // Sem isso o `next dev` cria e recria apps/web/AGENTS.md. As instruções para
   // agentes ficam no CLAUDE.md da raiz.
   agentRules: false,

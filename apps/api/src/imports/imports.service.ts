@@ -22,6 +22,9 @@ import { normalizeDescription, type ParsedTransaction } from './parsers/types';
 
 const ALLOWED_EXTENSIONS = new Set(['ofx', 'qfx', 'csv', 'xlsx', 'pdf']);
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
+/** Tempo máximo de leitura de um arquivo (IMPORT_PARSE_TIMEOUT_MS). */
+const DEFAULT_PARSE_TIMEOUT_MS = 60_000;
+export const IMPORT_QUEUE = 'imports';
 
 const DOCUMENT_SELECT = {
   id: true,
@@ -67,23 +70,43 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     private readonly suggester: CategorySuggesterService,
   ) {}
 
+  /**
+   * Sem `REDIS_URL` não há fila: o upload processa o arquivo na hora (dev e
+   * e2e). Com Redis, a API enfileira; o Worker roda no mesmo processo, a não
+   * ser que `IMPORT_WORKER=external`, quando quem processa é o `worker.ts`
+   * (serviço `import-worker` do compose.prod.yaml), que chama `startWorker`.
+   */
   async onModuleInit(): Promise<void> {
     const url = this.config.get<string>('REDIS_URL');
     if (!url) {
       return;
     }
-    const connection = { url };
-    this.queue = new Queue('imports', { connection });
+    this.queue = new Queue(IMPORT_QUEUE, { connection: { url } });
+    if (this.config.get<string>('IMPORT_WORKER') !== 'external') {
+      this.startWorker();
+    }
+  }
+
+  /** Começa a consumir a fila de importação neste processo. */
+  startWorker(): void {
+    const url = this.config.get<string>('REDIS_URL');
+    if (!url) {
+      throw new Error('REDIS_URL não definida: o worker de importação precisa do Redis');
+    }
+    if (this.worker) {
+      return;
+    }
     this.worker = new Worker(
-      'imports',
+      IMPORT_QUEUE,
       async (job) => {
         await this.process(job.data as ImportJob);
       },
-      { connection },
+      { connection: { url } },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.error(`Job de importação ${job?.id} falhou: ${error.message}`);
     });
+    this.logger.log('Worker de importação consumindo a fila');
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -147,17 +170,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     try {
       const buffer = await this.storage.get(document.storageKey);
       const ext = extname(document.storageKey).replace('.', '').toLowerCase();
-      let parsed: ParsedTransaction[];
-      if (ext === 'csv') {
-        parsed = parseCsv(decodeText(buffer));
-      } else if (ext === 'xlsx') {
-        parsed = await parseXlsx(buffer);
-      } else if (ext === 'pdf') {
-        // Só o extrato do Itaú por enquanto — ver parsers/pdf-itau.ts.
-        parsed = await parseItauPdf(buffer);
-      } else {
-        parsed = parseOfx(decodeText(buffer));
-      }
+      const parsed = await this.parseWithTimeout(ext, buffer);
 
       const existing = await this.findExistingKeys(familyId, accountId);
       const toCreate = parsed.filter((tx) => !existing.has(this.txKey(tx)));
@@ -251,6 +264,42 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     });
     if (!account) {
       throw new NotFoundException('Conta não encontrada');
+    }
+  }
+
+  /**
+   * Lê o arquivo com prazo. XLSX e PDF são assíncronos e o prazo os
+   * interrompe; CSV e OFX são síncronos e rápidos (no máximo 5 MB). Estourar o
+   * prazo falha a importação com uma mensagem clara, em vez de prender o job.
+   */
+  private async parseWithTimeout(ext: string, buffer: Buffer): Promise<ParsedTransaction[]> {
+    const timeoutMs = Number(
+      this.config.get<string>('IMPORT_PARSE_TIMEOUT_MS') ?? DEFAULT_PARSE_TIMEOUT_MS,
+    );
+    const parse = async (): Promise<ParsedTransaction[]> => {
+      if (ext === 'csv') return parseCsv(decodeText(buffer));
+      if (ext === 'xlsx') return parseXlsx(buffer);
+      // Só o extrato do Itaú por enquanto — ver parsers/pdf-itau.ts.
+      if (ext === 'pdf') return parseItauPdf(buffer);
+      return parseOfx(decodeText(buffer));
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `A leitura do arquivo passou de ${Math.round(timeoutMs / 1000)} s e foi ` +
+                'interrompida. Confira se é um extrato válido ou divida o arquivo.',
+            ),
+          ),
+        timeoutMs,
+      );
+    });
+    try {
+      return await Promise.race([parse(), timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

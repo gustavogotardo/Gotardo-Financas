@@ -17,7 +17,7 @@ help:
 	@echo "  format        prettier --write"
 	@echo ""
 	@echo "Targets Python (uv, serviços em services/):"
-	@echo "  py-install    cria .venv e instala dev de ml e ocr"
+	@echo "  py-install    cria .venv de ml e ocr pelo uv.lock (com dev)"
 	@echo "  py-test       pytest de ml e ocr"
 	@echo "  py-lint       ruff check de ml e ocr"
 	@echo ""
@@ -68,11 +68,11 @@ test:
 format:
 	pnpm format
 
+# Versões travadas no uv.lock de cada serviço; Python do .python-version (3.14,
+# o mesmo das imagens). Para atualizar dependências: `uv lock --upgrade` no serviço.
 py-install:
-	uv venv --clear services/ml/.venv
-	uv pip install --python services/ml/.venv/bin/python -e "services/ml[dev]"
-	uv venv --clear services/ocr/.venv
-	uv pip install --python services/ocr/.venv/bin/python -e "services/ocr[dev]"
+	cd services/ml && uv sync --frozen
+	cd services/ocr && uv sync --frozen
 
 py-test:
 	services/ml/.venv/bin/pytest -q services/ml
@@ -121,25 +121,18 @@ test-down-volumes:
 
 PROD_COMPOSE := docker compose -f compose.prod.yaml
 
+# Imagens (api, web, ml, backup; o import-worker usa a da API) pelos `build:`
+# do compose.prod.yaml: Dockerfile da raiz com --target api/web.
 prod-up:
-	docker build -t gotardo-prod-api -f Dockerfile .
-	docker tag gotardo-prod-api gotardo-prod-web
-	docker build -t gotardo-prod-ml -f services/ml/Dockerfile services/ml
-	docker build -t gotardo-prod-backup -f deploy/backup/Dockerfile deploy/backup
+	$(PROD_COMPOSE) build
 	$(PROD_COMPOSE) up -d --no-build
 
 prod-up-local:
-	docker build -t gotardo-prod-api -f Dockerfile .
-	docker tag gotardo-prod-api gotardo-prod-web
-	docker build -t gotardo-prod-ml -f services/ml/Dockerfile services/ml
-	docker build -t gotardo-prod-backup -f deploy/backup/Dockerfile deploy/backup
+	$(PROD_COMPOSE) build
 	docker compose -f compose.prod.yaml -f compose.prod.local.yaml up -d --no-build
 
 prod-build:
-	docker build -t gotardo-prod-api -f Dockerfile .
-	docker tag gotardo-prod-api gotardo-prod-web
-	docker build -t gotardo-prod-ml -f services/ml/Dockerfile services/ml
-	docker build -t gotardo-prod-backup -f deploy/backup/Dockerfile deploy/backup
+	$(PROD_COMPOSE) build
 
 prod-down:
 	$(PROD_COMPOSE) down

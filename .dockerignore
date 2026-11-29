@@ -1,16 +1,23 @@
+# Contexto do Dockerfile da raiz (API e web). Os serviços Python e o backup têm
+# contexto próprio.
+.git
+.github
+.gitignore
+.env*
+!.env.example
+docs
 node_modules
 **/node_modules
 **/dist
 **/.next
 **/.turbo
 **/*.tsbuildinfo
+**/coverage
 **/.venv
 **/__pycache__
 **/.pytest_cache
 **/.ruff_cache
-**/.env
 **/*.egg-info
-.git
-.gitignore
+services
+deploy
 *.log
-coverage

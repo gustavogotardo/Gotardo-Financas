@@ -1,12 +1,11 @@
 # CI: lint, typecheck, build e testes em todo PR e em push na main.
 #
-# Os testes da API (incluindo os e2e em apps/api/src/e2e) só precisam do
-# Postgres da stack de teste (localhost:5433, credenciais do .env.test): os
-# specs fixam a DATABASE_URL e não definem REDIS_URL nem MINIO_ENDPOINT, então
-# a fila de importação roda inline e o StorageService grava no disco local.
-# Quando os specs passarem a usar o Redis (6380) e o MinIO (9100) da stack de
-# teste (item 14 da revisão), acrescentar esses serviços aqui. O Silo precisa
-# de `server /data` como comando, o que `services:` não permite: suba-o com
+# Os testes da API (incluindo os e2e em apps/api/src/e2e) usam o Postgres
+# (localhost:5433, credenciais do .env.test) e o Redis (localhost:6380) da stack
+# de teste. Só o import-worker.e2e define REDIS_URL; os demais specs processam a
+# importação inline, e nenhum define MINIO_ENDPOINT (o StorageService grava no
+# disco local). Se algum spec passar a usar o MinIO (9100), o Silo precisa de
+# `server /data` como comando, o que `services:` não permite: suba-o com
 # `docker run` num passo.
 name: CI
 
@@ -31,7 +30,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16-alpine
         env:
           POSTGRES_USER: gotardo_test
           POSTGRES_PASSWORD: gotardo_test
@@ -40,6 +39,15 @@ jobs:
           - 5433:5432
         options: >-
           --health-cmd "pg_isready -U gotardo_test -d gotardo_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe # 7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -79,10 +87,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Mesma versão das imagens de produção (services/ml/Dockerfile).
+      # Mesma versão das imagens de produção (services/*/Dockerfile) e do
+      # .python-version de cada serviço.
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.14'
 
       - uses: astral-sh/setup-uv@v6
 
