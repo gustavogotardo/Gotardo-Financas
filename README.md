@@ -71,6 +71,18 @@ pnpm --filter @gotardo/db db:studio    # Prisma Studio
 make test-up         # stack de testes (postgres :5433, redis :6380, minio :9100)
 make test-db-setup   # cria o banco gotardo_test e aplica migrations
 
+# testes da web (Vitest + Testing Library, apps/web/test, rodam no `pnpm test`)
+pnpm --filter @gotardo/web test
+
+# testes de ponta a ponta (Playwright, só Chromium, apps/e2e). Sobem a stack de
+# produção em HTTP local num projeto próprio (gotardo-e2e, Caddy na 8180 com o
+# Caddyfile.local) e percorrem cadastro e login, conta e transação, importação
+# com sugestão, convite de membro, offline, duas abas renovando a sessão e CSP.
+# Não rodam no `pnpm test`. Os testes rodam em série: as rotas de auth têm
+# limite por IP, e rodadas seguidas podem esperar um minuto pelo limite.
+make e2e             # build das imagens, sobe a stack, instala o Chromium e roda
+make e2e-down        # para a stack gotardo-e2e e apaga só os volumes dela
+
 # validações Python
 make py-test
 make py-lint

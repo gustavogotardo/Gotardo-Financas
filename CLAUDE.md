@@ -39,6 +39,12 @@ pnpm --filter @gotardo/db db:studio
 # API e2e tests need the test stack's Postgres (gotardo_test database) and, for import-worker.e2e, its Redis (:6380)
 make test-up           # test stack (compose.test.yaml: postgres :5433, redis :6380, minio :9100) — required before test-db-setup
 make test-db-setup     # creates gotardo_test db on the test postgres and applies migrations (execs into gotardo-test-postgres-1)
+# Browser e2e (apps/e2e, Playwright, Chromium only — not part of `pnpm test`):
+make e2e               # builds the prod images, starts project gotardo-e2e (compose.prod.yaml + compose.prod.local.yaml +
+                       # apps/e2e/compose.e2e.yaml, Caddy HTTP on :8180, apps/e2e/e2e.env), waits (wait-stack.sh), runs the suite
+make e2e-down          # stops gotardo-e2e and deletes only its volumes
+# The suite runs serially (workers: 1): every test comes from one IP and the auth routes are rate-limited per IP, so
+# helpers retry after Retry-After / "Muitas tentativas"; users are `*@e2e.gotardo`. Report in apps/e2e/playwright-report.
 # then: pnpm --filter @gotardo/api test  (src/e2e/*.e2e.spec.ts run via the same jest config, testTimeout 30s)
 # The specs hard-code DATABASE_URL (:5433); only import-worker.e2e sets REDIS_URL (redis://localhost:6380), so the
 # other specs process imports inline. No spec sets MINIO_ENDPOINT, so StorageService writes to the local disk —

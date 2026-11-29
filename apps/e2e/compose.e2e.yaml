@@ -1,0 +1,7 @@
+# Stack dos testes de ponta a ponta (make e2e), por cima de compose.prod.yaml e
+# compose.prod.local.yaml, no projeto gotardo-e2e (volumes próprios). O Caddy
+# atende em HTTP na 8180 com o Caddyfile.local (o override local já o monta).
+services:
+  caddy:
+    ports: !override
+      - '8180:80'

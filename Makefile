@@ -2,7 +2,7 @@ PY := uv run
 PATH := $(HOME)/.local/bin:$(PATH)
 export PATH
 
-.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup prod-backup-list prod-restore
+.PHONY: help install test lint typecheck build format dev py-install py-test py-lint infra-up infra-down infra-down-volumes infra-logs infra-ps infra-restart test-db-setup test-up test-down test-down-volumes prod-up prod-up-local prod-build prod-down prod-down-volumes prod-logs prod-ps prod-backup prod-backup-list prod-restore e2e e2e-up e2e-down
 
 help:
 	@echo "Gotardo Finanças — monorepo"
@@ -32,6 +32,11 @@ help:
 	@echo "Testes de integração (API):"
 	@echo "  test-db-setup cria o banco gotardo_test e aplica migrations"
 	@echo "  test-up       sobe infraestrutura de testes (portas separadas)"
+	@echo ""
+	@echo "Testes de ponta a ponta (Playwright, Chromium):"
+	@echo "  e2e           sobe a stack gotardo-e2e (HTTP na 8180) e roda apps/e2e"
+	@echo "  e2e-up        só sobe a stack gotardo-e2e"
+	@echo "  e2e-down      para a stack gotardo-e2e e apaga os volumes dela"
 	@echo "  test-down     para infraestrutura de testes"
 	@echo "  test-down-volumes  para e apaga dados de testes"
 	@echo ""
@@ -166,3 +171,19 @@ prod-restore:
 	$(PROD_COMPOSE) stop api web
 	$(PROD_COMPOSE) run --rm backup /restore.sh $(if $(filter latest,$(BACKUP)),--latest,$(BACKUP))
 	$(PROD_COMPOSE) start api web
+
+# Stack de produção em HTTP local, projeto e volumes próprios (gotardo-e2e),
+# Caddy na 8180 com o Caddyfile.local. Não mexe na stack de dev nem na de prod.
+E2E_COMPOSE := docker compose -p gotardo-e2e --env-file apps/e2e/e2e.env -f compose.prod.yaml -f compose.prod.local.yaml -f apps/e2e/compose.e2e.yaml
+
+e2e-up:
+	$(E2E_COMPOSE) build
+	$(E2E_COMPOSE) up -d --no-build
+	sh apps/e2e/wait-stack.sh
+
+e2e: e2e-up
+	pnpm --filter @gotardo/e2e exec playwright install chromium
+	pnpm --filter @gotardo/e2e e2e
+
+e2e-down:
+	$(E2E_COMPOSE) down -v
