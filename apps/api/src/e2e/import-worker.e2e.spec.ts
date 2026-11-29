@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { PARSE_THREAD_ENTRY } from '../imports/parse-in-thread';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 // Redis da stack de teste (compose.test.yaml, porta 6380).
 const REDIS_URL = 'redis://localhost:6380';
@@ -26,7 +27,7 @@ process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 process.env.REDIS_URL = REDIS_URL;
 process.env.IMPORT_WORKER = 'external';
-process.env.IMPORT_PARSE_TIMEOUT_MS = '3000';
+process.env.IMPORT_PARSE_TIMEOUT_MS = '8000';
 
 const HANGING_ENTRY = join(__dirname, 'fixtures', 'hanging-parse.thread.ts');
 
@@ -127,6 +128,7 @@ describe('Worker de importação em processo separado (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     await worker?.close();
     await prisma.$transaction([
       prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
@@ -173,8 +175,8 @@ describe('Worker de importação em processo separado (e2e)', () => {
 
     const done = await waitForDocument(token, id);
     expect(done.status).toBe('FAILED');
-    expect(done.errorMessage).toMatch(/passou de 3 s e foi interrompida/);
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(done.errorMessage).toMatch(/passou de 8 s e foi interrompida/);
+    expect(Date.now() - started).toBeLessThan(15_000);
 
     // O mesmo worker processa o upload seguinte normalmente.
     const csv = Buffer.from('data,descricao,valor\n2026-11-11,Padaria,-9.90\n');

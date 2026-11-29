@@ -16,6 +16,7 @@ import { StorageModule } from '../storage/storage.module';
 import { ReportsModule } from '../reports/reports.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 process.env.DATABASE_URL = 'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
 process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
@@ -133,6 +134,7 @@ describe('Sugestão de categoria via ML (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     delete process.env.ML_URL;
     stub.close();
     await prisma.$transaction([

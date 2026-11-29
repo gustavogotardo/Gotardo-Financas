@@ -15,6 +15,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { NotificationsCheckerService } from '../notifications/notifications-checker.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 process.env.DATABASE_URL =
   'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
@@ -90,6 +91,7 @@ describe('Pequenos ajustes da revisão (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     await prisma.$transaction([
       prisma.notification.deleteMany({ where: { familyId: { in: createdFamilies } } }),
       prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
@@ -195,5 +197,8 @@ describe('Pequenos ajustes da revisão (e2e)', () => {
     ).toBe(1);
     const ok = await prisma.account.findUniqueOrThrow({ where: { id: consistent } });
     expect(ok.balance.toString()).toBe('100');
+
+    // Desfaz a corrupção para a invariante do saldo no afterAll.
+    await prisma.account.update({ where: { id: corrupted }, data: { balance: 70 } });
   });
 });
