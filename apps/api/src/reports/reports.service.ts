@@ -12,8 +12,14 @@ import { PrismaService } from '../prisma/prisma.module';
 import { MlClient } from '../ml/ml.client';
 import { DebtsService } from '../debts/debts.service';
 import { GoalsService } from '../goals/goals.service';
-import { addMonthsUtc } from '../common/date-utils';
 import { dayRange } from '../common/calendar-date';
+import {
+  monthKey,
+  projectMonths,
+  resolveScenario,
+  type ProjectionMonth,
+  type ProjectionScenario,
+} from './projection';
 import type { AuthUser } from '../common/auth-user';
 import type { ProjectionQueryDto } from './dto/projection-query.dto';
 
@@ -116,15 +122,7 @@ export type HealthIndicatorsResponse = {
   debtToIncomeRatio: HealthIndicator;
 };
 
-export type ProjectionScenario = 'CONSERVATIVE' | 'BASE' | 'OPTIMISTIC' | 'CUSTOM';
-
-export type ProjectionMonth = {
-  month: string;
-  income: string;
-  expense: string;
-  savingsCapacity: string;
-  balance: string;
-};
+export type { ProjectionMonth, ProjectionScenario } from './projection';
 
 export type ProjectionResponse = {
   scenario: ProjectionScenario;
@@ -132,12 +130,6 @@ export type ProjectionResponse = {
   goalMonthlyContribution: string;
   debtInstallmentTotal: string;
   months: ProjectionMonth[];
-};
-
-type ScenarioParams = {
-  incomeMultiplier: Prisma.Decimal;
-  expenseMultiplier: Prisma.Decimal;
-  inflationDelta: Prisma.Decimal;
 };
 
 const CONFIRMED = TransactionStatus.CONFIRMED;
@@ -585,8 +577,8 @@ export class ReportsService {
     );
 
     const byMonth = new Map(rows.map((row) => [row.month, row]));
-    const currentRow = byMonth.get(this.monthKey(currentMonthStart));
-    const previousRow = byMonth.get(this.monthKey(previousMonthStart));
+    const currentRow = byMonth.get(monthKey(currentMonthStart));
+    const previousRow = byMonth.get(monthKey(previousMonthStart));
 
     const currentIncome = currentRow?.income ?? new Prisma.Decimal(0);
     const currentExpense = currentRow?.expense ?? new Prisma.Decimal(0);
@@ -626,11 +618,7 @@ export class ReportsService {
     const incomeGrowthRate = new Prisma.Decimal(query.incomeGrowthRate ?? 0);
     const baseMonthlyInflation = new Prisma.Decimal(query.baseMonthlyInflation ?? 0);
 
-    const { incomeMultiplier, expenseMultiplier, inflationDelta } = this.resolveScenario(
-      scenario,
-      query,
-    );
-    const monthlyInflation = baseMonthlyInflation.plus(inflationDelta);
+    const scenarioParams = resolveScenario(scenario, query);
 
     const [{ avgIncome, avgExpense, totalBalance, windowEnd }, goalsList, debtsList] =
       await Promise.all([
@@ -654,41 +642,21 @@ export class ReportsService {
         new Prisma.Decimal(0),
       );
 
-    // Deriva os meses projetados de `windowEnd` (já calculado por
-    // trailingThreeMonthAverages) em vez de um novo `new Date()` — evitando
-    // reintroduzir a mesma corrida de "agora" na virada de mês que a extração
-    // desse helper eliminou para healthIndicators(). `windowEnd` já é o
-    // início do mês seguinte ao corrente (dia 1), então addMonthsUtc(windowEnd,
-    // m - 1) dá o mês `m` a partir de hoje.
-    const growthFactorBase = new Prisma.Decimal(1).plus(incomeGrowthRate);
-    const inflationFactorBase = new Prisma.Decimal(1).plus(monthlyInflation);
-
-    let balance = totalBalance;
-    const monthsOut: ProjectionMonth[] = [];
-    for (let m = 1; m <= months; m++) {
-      const income = avgIncome.times(incomeMultiplier).times(growthFactorBase.pow(m));
-      const expense = avgExpense.times(expenseMultiplier).times(inflationFactorBase.pow(m));
-      const savingsCapacity = income.minus(expense);
-      // Simplificação conhecida e deliberada (§9, escopo deste primeiro corte
-      // do motor): `goalMonthlyContribution` e `debtInstallmentTotal` são
-      // aplicados como constantes fixas em todos os meses projetados, mesmo
-      // que na prática um objetivo possa ser concluído ou uma dívida quitada
-      // no meio da janela, liberando esse valor pros meses seguintes.
-      balance = balance
-        .minus(goalMonthlyContribution)
-        .minus(debtInstallmentTotal)
-        .plus(income)
-        .minus(expense);
-
-      const monthDate = addMonthsUtc(windowEnd, m - 1);
-      monthsOut.push({
-        month: this.monthKey(monthDate),
-        income: income.toFixed(2),
-        expense: expense.toFixed(2),
-        savingsCapacity: savingsCapacity.toFixed(2),
-        balance: balance.toFixed(2),
-      });
-    }
+    // Os meses projetados saem de `windowEnd` (já calculado por
+    // trailingThreeMonthAverages) em vez de um novo `new Date()`, evitando a
+    // corrida de "agora" na virada de mês.
+    const monthsOut = projectMonths({
+      months,
+      avgIncome,
+      avgExpense,
+      startingBalance: totalBalance,
+      windowEnd,
+      scenario: scenarioParams,
+      incomeGrowthRate,
+      baseMonthlyInflation,
+      goalMonthlyContribution,
+      debtInstallmentTotal,
+    });
 
     return {
       scenario,
@@ -697,41 +665,6 @@ export class ReportsService {
       debtInstallmentTotal: debtInstallmentTotal.toFixed(2),
       months: monthsOut,
     };
-  }
-
-  /** §9.2 tabela de cenários — CUSTOM usa os overrides da query (default 1/1/0). */
-  private resolveScenario(scenario: ProjectionScenario, query: ProjectionQueryDto): ScenarioParams {
-    switch (scenario) {
-      case 'CONSERVATIVE':
-        return {
-          incomeMultiplier: new Prisma.Decimal(0.95),
-          expenseMultiplier: new Prisma.Decimal(1.05),
-          inflationDelta: new Prisma.Decimal(0.0008),
-        };
-      case 'OPTIMISTIC':
-        return {
-          incomeMultiplier: new Prisma.Decimal(1.05),
-          expenseMultiplier: new Prisma.Decimal(0.95),
-          inflationDelta: new Prisma.Decimal(-0.0004),
-        };
-      case 'CUSTOM':
-        return {
-          incomeMultiplier: new Prisma.Decimal(query.incomeMultiplier ?? 1),
-          expenseMultiplier: new Prisma.Decimal(query.expenseMultiplier ?? 1),
-          inflationDelta: new Prisma.Decimal(query.inflationDelta ?? 0),
-        };
-      case 'BASE':
-      default:
-        return {
-          incomeMultiplier: new Prisma.Decimal(1),
-          expenseMultiplier: new Prisma.Decimal(1),
-          inflationDelta: new Prisma.Decimal(0),
-        };
-    }
-  }
-
-  private monthKey(date: Date): string {
-    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
   }
 
   private buildSavingsRate(

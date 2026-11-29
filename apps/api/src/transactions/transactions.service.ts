@@ -18,6 +18,7 @@ import {
   type ListTransactionsQueryDto,
 } from './dto/list-transactions-query.dto';
 import { decodeTransactionCursor, encodeTransactionCursor } from './transactions-cursor';
+import { balanceDelta, splitAmount } from './transaction-math';
 
 const TX_INCLUDE = {
   account: { select: { id: true, name: true, type: true, currency: true } },
@@ -97,7 +98,7 @@ export class TransactionsService {
 
     const type = dto.type ?? TransactionType.EXPENSE;
     const status = dto.status ?? TransactionStatus.PENDING;
-    const delta = this.balanceDelta(type, new Prisma.Decimal(dto.amount));
+    const delta = balanceDelta(type, new Prisma.Decimal(dto.amount));
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.transaction.create({
         data: {
@@ -137,7 +138,7 @@ export class TransactionsService {
     suggestedCategoryId: string | null | undefined,
   ): Promise<TransactionRecord> {
     const total = dto.installments!;
-    const amounts = this.splitAmount(dto.amount, total);
+    const amounts = splitAmount(dto.amount, total);
     const baseDate = dto.date ?? todayAsTransactionDate();
     const type = dto.type ?? TransactionType.EXPENSE;
     const installmentGroupId = randomUUID();
@@ -215,8 +216,8 @@ export class TransactionsService {
     );
     const wasConfirmed = current.status === TransactionStatus.CONFIRMED;
     const willBeConfirmed = nextStatus === TransactionStatus.CONFIRMED;
-    const oldDelta = this.balanceDelta(current.type, new Prisma.Decimal(Number(current.amount)));
-    const newDelta = this.balanceDelta(nextType, nextAmount);
+    const oldDelta = balanceDelta(current.type, new Prisma.Decimal(Number(current.amount)));
+    const newDelta = balanceDelta(nextType, nextAmount);
 
     // Campos compartilhados de parcelamento: description/categoryId/envelopeId/
     // incomeSourceId/paymentMethod propagam para as parcelas irmãs PENDING
@@ -295,7 +296,7 @@ export class TransactionsService {
 
   async remove(user: AuthUser, id: string): Promise<void> {
     const current = await this.getById(user, id);
-    const delta = this.balanceDelta(current.type, new Prisma.Decimal(Number(current.amount)));
+    const delta = balanceDelta(current.type, new Prisma.Decimal(Number(current.amount)));
     await this.prisma.$transaction(async (tx) => {
       // Mesma trava otimista do update: duas exclusões simultâneas (ou exclusão
       // concorrente com edição) não podem reverter o saldo duas vezes.
@@ -360,34 +361,6 @@ export class TransactionsService {
         throw new NotFoundException('Membro não encontrado');
       }
     }
-  }
-
-  /**
-   * Divide `amount` em `count` parcelas iguais (2 casas decimais), colocando
-   * qualquer resto de arredondamento na última parcela para que a soma seja
-   * exatamente igual ao valor original.
-   */
-  private splitAmount(amount: number, count: number): string[] {
-    const totalCents = Math.round(amount * 100);
-    const baseCents = Math.floor(totalCents / count);
-    const amounts: string[] = [];
-    for (let i = 0; i < count; i++) {
-      amounts.push((baseCents / 100).toFixed(2));
-    }
-    const remainderCents = totalCents - baseCents * count;
-    const lastIndex = count - 1;
-    amounts[lastIndex] = ((baseCents + remainderCents) / 100).toFixed(2);
-    return amounts;
-  }
-
-  private balanceDelta(type: TransactionType, amount: Prisma.Decimal): Prisma.Decimal {
-    if (type === TransactionType.INCOME) {
-      return amount;
-    }
-    if (type === TransactionType.EXPENSE) {
-      return amount.negated();
-    }
-    return new Prisma.Decimal(0);
   }
 
   private async applyDelta(

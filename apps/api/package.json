@@ -9,7 +9,8 @@
     "start": "nest start",
     "lint": "eslint \"src/**/*.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "jest --passWithNoTests"
+    "test": "jest --passWithNoTests",
+    "test:calc-coverage": "jest -c jest.calc-coverage.config.js"
   },
   "dependencies": {
     "@gotardo/db": "workspace:*",
