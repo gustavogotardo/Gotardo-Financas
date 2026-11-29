@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -14,16 +15,16 @@ import type { AuthUser } from '../common/auth-user';
 import { CategorySuggesterService } from '../ml/category-suggester.service';
 import { PrismaService } from '../prisma/prisma.module';
 import { StorageService } from '../storage/storage.service';
-import { parseCsv, decodeText } from './parsers/csv';
-import { parseOfx } from './parsers/ofx';
-import { parseXlsx } from './parsers/xlsx';
-import { parseItauPdf } from './parsers/pdf-itau';
 import { normalizeDescription, type ParsedTransaction } from './parsers/types';
+import {
+  DEFAULT_PARSE_MAX_OLD_GENERATION_MB,
+  DEFAULT_PARSE_TIMEOUT_MS,
+  PARSE_THREAD_ENTRY,
+  parseInThread,
+} from './parse-in-thread';
 
 const ALLOWED_EXTENSIONS = new Set(['ofx', 'qfx', 'csv', 'xlsx', 'pdf']);
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
-/** Tempo máximo de leitura de um arquivo (IMPORT_PARSE_TIMEOUT_MS). */
-const DEFAULT_PARSE_TIMEOUT_MS = 60_000;
 export const IMPORT_QUEUE = 'imports';
 
 const DOCUMENT_SELECT = {
@@ -68,6 +69,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly suggester: CategorySuggesterService,
+    @Inject(PARSE_THREAD_ENTRY) private readonly parseEntry: string,
   ) {}
 
   /**
@@ -101,7 +103,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       async (job) => {
         await this.process(job.data as ImportJob);
       },
-      { connection: { url } },
+      {
+        connection: { url },
+        // A leitura roda em outra thread e o laço de eventos fica livre para
+        // renovar a trava; mesmo assim a trava dura mais que o prazo de leitura,
+        // para o job nunca ser dado como travado (stalled) e reprocessado.
+        lockDuration: Math.max(30_000, this.parseTimeoutMs() + 15_000),
+      },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.error(`Job de importação ${job?.id} falhou: ${error.message}`);
@@ -268,39 +276,23 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Lê o arquivo com prazo. XLSX e PDF são assíncronos e o prazo os
-   * interrompe; CSV e OFX são síncronos e rápidos (no máximo 5 MB). Estourar o
-   * prazo falha a importação com uma mensagem clara, em vez de prender o job.
+   * Lê o arquivo numa thread separada (parse-in-thread.ts), com prazo
+   * (IMPORT_PARSE_TIMEOUT_MS, 60 s) e limite de memória
+   * (IMPORT_PARSE_MAX_OLD_GENERATION_MB, 256 MB). Estourado o prazo, a thread é
+   * encerrada e o job falha com a mensagem.
    */
-  private async parseWithTimeout(ext: string, buffer: Buffer): Promise<ParsedTransaction[]> {
-    const timeoutMs = Number(
-      this.config.get<string>('IMPORT_PARSE_TIMEOUT_MS') ?? DEFAULT_PARSE_TIMEOUT_MS,
-    );
-    const parse = async (): Promise<ParsedTransaction[]> => {
-      if (ext === 'csv') return parseCsv(decodeText(buffer));
-      if (ext === 'xlsx') return parseXlsx(buffer);
-      // Só o extrato do Itaú por enquanto — ver parsers/pdf-itau.ts.
-      if (ext === 'pdf') return parseItauPdf(buffer);
-      return parseOfx(decodeText(buffer));
-    };
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `A leitura do arquivo passou de ${Math.round(timeoutMs / 1000)} s e foi ` +
-                'interrompida. Confira se é um extrato válido ou divida o arquivo.',
-            ),
-          ),
-        timeoutMs,
-      );
+  private parseWithTimeout(ext: string, buffer: Buffer): Promise<ParsedTransaction[]> {
+    return parseInThread(this.parseEntry, ext, buffer, {
+      timeoutMs: this.parseTimeoutMs(),
+      maxOldGenerationSizeMb: Number(
+        this.config.get<string>('IMPORT_PARSE_MAX_OLD_GENERATION_MB') ??
+          DEFAULT_PARSE_MAX_OLD_GENERATION_MB,
+      ),
     });
-    try {
-      return await Promise.race([parse(), timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+  }
+
+  private parseTimeoutMs(): number {
+    return Number(this.config.get<string>('IMPORT_PARSE_TIMEOUT_MS') ?? DEFAULT_PARSE_TIMEOUT_MS);
   }
 
   private async findExistingKeys(familyId: string, accountId: string): Promise<Set<string>> {

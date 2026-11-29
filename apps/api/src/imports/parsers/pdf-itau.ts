@@ -6,7 +6,12 @@ import { PaymentMethod } from '@gotardo/db';
 // `require()` no JS gerado, e `require()` não carrega `.mjs`).
 import PDFParser from 'pdf2json';
 import { parseAmount, parseBrDate } from './csv';
-import { normalizeDescription, typeFromAmount, unsignedAmount, type ParsedTransaction } from './types';
+import {
+  normalizeDescription,
+  typeFromAmount,
+  unsignedAmount,
+  type ParsedTransaction,
+} from './types';
 
 // Extrai transações do extrato em PDF do Itaú (conta corrente/universitária).
 // Só esse banco por enquanto — cada banco tem seu próprio layout de PDF (sem
@@ -85,7 +90,9 @@ export async function parseItauPdf(buffer: Buffer): Promise<ParsedTransaction[]>
     data = await extractPdfText(buffer);
   } catch (error) {
     throw new BadRequestException(
-      error instanceof Error ? `Não foi possível ler o PDF: ${error.message}` : 'Não foi possível ler o PDF',
+      error instanceof Error
+        ? `Não foi possível ler o PDF: ${error.message}`
+        : 'Não foi possível ler o PDF',
     );
   }
 

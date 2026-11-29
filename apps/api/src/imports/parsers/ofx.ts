@@ -1,5 +1,10 @@
 import { PaymentMethod, TransactionType } from '@gotardo/db';
-import { normalizeDescription, typeFromAmount, unsignedAmount, type ParsedTransaction } from './types';
+import {
+  normalizeDescription,
+  typeFromAmount,
+  unsignedAmount,
+  type ParsedTransaction,
+} from './types';
 import { isoDayInAppTimezone } from '../../common/calendar-date';
 
 const TRNTYPE_TO_TYPE: Record<string, TransactionType> = {

@@ -12,7 +12,8 @@ import { AuthModule } from '../auth/auth.module';
 import { AccountsModule } from '../accounts/accounts.module';
 import { ImportsModule } from '../imports/imports.module';
 import { IMPORT_QUEUE, ImportsService } from '../imports/imports.service';
-import * as xlsxParser from '../imports/parsers/xlsx';
+import { join } from 'node:path';
+import { PARSE_THREAD_ENTRY } from '../imports/parse-in-thread';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 
@@ -25,7 +26,9 @@ process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 process.env.REDIS_URL = REDIS_URL;
 process.env.IMPORT_WORKER = 'external';
-process.env.IMPORT_PARSE_TIMEOUT_MS = '1000';
+process.env.IMPORT_PARSE_TIMEOUT_MS = '3000';
+
+const HANGING_ENTRY = join(__dirname, 'fixtures', 'hanging-parse.thread.ts');
 
 type DocumentBody = { id: string; status: string; errorMessage: string | null };
 
@@ -86,7 +89,10 @@ describe('Worker de importação em processo separado (e2e)', () => {
         StorageModule,
         ImportsModule,
       ],
-    }).compile();
+    })
+      .overrideProvider(PARSE_THREAD_ENTRY)
+      .useValue(HANGING_ENTRY)
+      .compile();
     await worker.init();
     worker.get(ImportsService).startWorker();
   };
@@ -153,20 +159,26 @@ describe('Worker de importação em processo separado (e2e)', () => {
     expect(await prisma.transaction.count({ where: { documentId: id } })).toBe(1);
   });
 
-  it('leitura que passa do prazo falha o job com uma mensagem clara', async () => {
+  it('leitura síncrona sem fim é interrompida no prazo e o worker segue processando', async () => {
     const { token, accountId } = await setup('worker-timeout');
-    const parse = jest
-      .spyOn(xlsxParser, 'parseXlsx')
-      .mockImplementation(() => new Promise(() => undefined));
-    try {
-      const res = await upload(token, accountId, Buffer.from('não importa'), 'extrato.xlsx');
-      expect(res.status).toBe(201);
-      if (!worker) await startWorkerProcess();
-      const done = await waitForDocument(token, (res.body as DocumentBody).id);
-      expect(done.status).toBe('FAILED');
-      expect(done.errorMessage).toMatch(/passou de 1 s e foi interrompida/);
-    } finally {
-      parse.mockRestore();
-    }
+    if (!worker) await startWorkerProcess();
+    const started = Date.now();
+    const res = await upload(token, accountId, Buffer.from('não importa'), 'extrato.xlsx');
+    expect(res.status).toBe(201);
+    const id = (res.body as DocumentBody).id;
+
+    // Durante a leitura travada, o processo continua respondendo.
+    const during = await request(server()).get(`/api/v1/imports/${id}`).set(auth(token));
+    expect((during.body as DocumentBody).status).toBe('PENDING');
+
+    const done = await waitForDocument(token, id);
+    expect(done.status).toBe('FAILED');
+    expect(done.errorMessage).toMatch(/passou de 3 s e foi interrompida/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+
+    // O mesmo worker processa o upload seguinte normalmente.
+    const csv = Buffer.from('data,descricao,valor\n2026-11-11,Padaria,-9.90\n');
+    const next = await upload(token, accountId, csv, 'seguinte.csv');
+    expect((await waitForDocument(token, (next.body as DocumentBody).id)).status).toBe('PROCESSED');
   });
 });
