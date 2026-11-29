@@ -9,18 +9,20 @@ import {
 } from '@gotardo/db';
 import { PrismaService } from '../prisma/prisma.module';
 import { GoalsService } from '../goals/goals.service';
-import { AccountsService } from '../accounts/accounts.service';
+import { invoiceDates } from '../accounts/invoice-dates';
 import { EnvelopesService } from '../envelopes/envelopes.service';
 import { systemAuthUser } from '../common/auth-user';
+import { isoDayInAppTimezone } from '../common/calendar-date';
+import { type BalanceMismatch, findBalanceMismatches } from './balance-audit';
 
 type FamilyMember = { id: string; mutedNotificationTypes: NotificationType[] };
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Gera notificações periódicas (§2.15/§19 da especificação técnica) para 4 dos
- * 7 `NotificationType`: BUDGET_EXCEEDED, GOAL_AT_RISK, ACCOUNT_DUE e
- * DOCUMENT_PENDING. ANOMALY_DETECTED, DUPLICATE_DETECTED e RECURRING_GENERATED
+ * Gera notificações periódicas (§2.15/§19 da especificação técnica):
+ * BUDGET_EXCEEDED, GOAL_AT_RISK, ACCOUNT_DUE e DOCUMENT_PENDING a cada hora, e
+ * BALANCE_MISMATCH na conferência diária do saldo (`auditBalances`). ANOMALY_DETECTED, DUPLICATE_DETECTED e RECURRING_GENERATED
  * ficam fora do escopo desta etapa (sem motor de execução de recorrências
  * ainda, e sem os checks de anomalia/duplicidade implementados).
  */
@@ -31,7 +33,6 @@ export class NotificationsCheckerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly goalsService: GoalsService,
-    private readonly accountsService: AccountsService,
     private readonly envelopesService: EnvelopesService,
   ) {}
 
@@ -40,12 +41,63 @@ export class NotificationsCheckerService {
     await this.runChecks();
   }
 
+  @Cron(CronExpression.EVERY_DAY_AT_4AM)
+  async handleBalanceAudit(): Promise<void> {
+    await this.auditBalances();
+  }
+
+  /**
+   * Conferência diária do saldo: compara `Account.balance` com a soma das
+   * transações confirmadas e não excluídas pela mesma regra de `balanceDelta`
+   * (INCOME soma, EXPENSE subtrai; ajustes entram, porque também movem o
+   * saldo). Divergência vira log de aviso e notificação para os OWNERs da
+   * família, uma por conta e por dia. Nunca corrige o saldo sozinha.
+   * `familyIds` restringe a conferência (testes, reconferência manual).
+   */
+  async auditBalances(now: Date = new Date(), familyIds?: string[]): Promise<BalanceMismatch[]> {
+    const rows = await findBalanceMismatches(this.prisma, familyIds);
+    const day = isoDayInAppTimezone(now);
+    for (const row of rows) {
+      this.logger.warn(
+        `Saldo divergente na conta ${row.accountId} (família ${row.familyId}): ` +
+          `gravado ${row.balance}, soma das transações ${row.expected}`,
+      );
+      const owners = await this.prisma.user.findMany({
+        where: { familyId: row.familyId, role: 'OWNER' },
+        select: { id: true, mutedNotificationTypes: true },
+      });
+      await this.createIfNotDuplicate(
+        owners,
+        row.familyId,
+        NotificationType.BALANCE_MISMATCH,
+        `BALANCE_MISMATCH:${row.accountId}:${day}`,
+        'Saldo da conta não confere',
+        `O saldo de "${row.name}" (${this.formatBrl(new Prisma.Decimal(row.balance))}) não bate com a soma das ` +
+          `transações confirmadas (${this.formatBrl(new Prisma.Decimal(row.expected))}). Confira e ajuste o saldo ` +
+          'se for o caso: nada foi corrigido automaticamente.',
+        NotificationSeverity.WARNING,
+        '/dashboard',
+        {
+          accountId: row.accountId,
+          balance: row.balance,
+          expected: row.expected,
+        },
+      );
+    }
+    return rows;
+  }
+
   /**
    * Ponto de entrada público (também chamado diretamente pelo cron acima) —
    * permite que testes disparem os checks de forma síncrona sem esperar um
    * tick real do cron.
+   *
+   * `now` é o relógio dos checks: períodos das chaves de deduplicação, "hoje"
+   * do vencimento de fatura e o corte de 24h dos documentos. Os testes passam
+   * uma data fixa para não depender do dia em que rodam. O risco das metas é
+   * calculado pelo `GoalsService`, que usa o relógio real.
    */
-  async runChecks(): Promise<void> {
+  async runChecks(now: Date = new Date()): Promise<void> {
     const families = await this.prisma.family.findMany({ select: { id: true } });
     for (const family of families) {
       // Todo o corpo do loop — inclusive a busca de membros — fica dentro do
@@ -60,10 +112,10 @@ export class NotificationsCheckerService {
         if (members.length === 0) {
           continue;
         }
-        await this.checkBudgetExceeded(family.id, members);
-        await this.checkGoalAtRisk(family.id, members);
-        await this.checkAccountDue(family.id, members);
-        await this.checkDocumentPending(family.id, members);
+        await this.checkBudgetExceeded(family.id, members, now);
+        await this.checkGoalAtRisk(family.id, members, now);
+        await this.checkAccountDue(family.id, members, now);
+        await this.checkDocumentPending(family.id, members, now);
       } catch (error) {
         // Uma falha ao checar uma família não deve interromper as demais.
         this.logger.error(`Falha ao rodar checks de notificação para família ${family.id}`, error);
@@ -71,8 +123,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkBudgetExceeded(familyId: string, members: FamilyMember[]): Promise<void> {
-    const period = this.monthPeriod(new Date());
+  private async checkBudgetExceeded(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const period = this.monthPeriod(now);
 
     // Reaproveita `EnvelopesService.list` (mesmo cálculo all-time de
     // alocado/gasto que `withSummaries` usa) para que este check nunca
@@ -109,8 +165,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkGoalAtRisk(familyId: string, members: FamilyMember[]): Promise<void> {
-    const period = this.monthPeriod(new Date());
+  private async checkGoalAtRisk(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const period = this.monthPeriod(now);
     // GoalsService só usa `familyId` do AuthUser aqui — os demais campos são
     // irrelevantes para uma listagem em nome do sistema (job periódico).
     const goals = await this.goalsService.list(systemAuthUser(familyId));
@@ -133,7 +193,11 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkAccountDue(familyId: string, members: FamilyMember[]): Promise<void> {
+  private async checkAccountDue(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
     const accounts = await this.prisma.account.findMany({
       where: {
         familyId,
@@ -142,39 +206,33 @@ export class NotificationsCheckerService {
         billingDay: { not: null },
         dueDay: { not: null },
       },
-      select: { id: true, name: true, billingDay: true },
+      select: { id: true, name: true, billingDay: true, dueDay: true },
     });
     if (accounts.length === 0) {
       return;
     }
 
-    const today = this.todayUtc();
-    // AuthUser "de sistema": getInvoice só usa familyId para o escopo por tenant.
-    const pseudoUser = systemAuthUser(familyId);
+    const today = this.startOfUtcDay(now);
     for (const account of accounts) {
-      let dueDate: Date;
-      try {
-        // O vencimento "atual" é o da fatura do ciclo mais recentemente
-        // fechado (não necessariamente a do mês corrente — se o dia de
-        // fechamento deste mês ainda não chegou, a fatura em aberto é a que
-        // fechou no mês anterior). Reaproveita exatamente a mesma semântica
-        // de fechamento/vencimento de getInvoice (E2.2), só resolvendo o
-        // período explicitamente em vez de usar o padrão "mês corrente", pra
-        // nunca divergir da data que "Ver fatura" mostraria para esse ciclo.
-        const billingDay = account.billingDay as number;
-        const closedThisMonth = today.getUTCDate() >= billingDay;
-        const closingMonth = new Date(
-          Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + (closedThisMonth ? 0 : -1), 1),
-        );
-        const period = this.monthPeriod(closingMonth);
-        const invoice = await this.accountsService.getInvoice(pseudoUser, account.id, period);
-        dueDate = new Date(invoice.dueDate);
-      } catch (error) {
-        this.logger.warn(`Falha ao calcular vencimento da fatura ${account.id}`, error);
-        continue;
-      }
-      const diffDays = Math.round((dueDate.getTime() - today.getTime()) / ONE_DAY_MS);
-      if (diffDays < 0 || diffDays > 3) {
+      // O aviso vale para o vencimento que cai de 0 a 3 dias a partir de hoje,
+      // mesmo que a fatura ainda não tenha fechado (fecha dia 8, vence dia 10:
+      // o aviso sai no dia 7). Só as faturas que fecham no mês anterior, neste
+      // ou no próximo podem vencer nessa janela; os vencimentos são mensais, então
+      // no máximo uma delas cai nela. As datas vêm de invoiceDates, a mesma regra
+      // de getInvoice, para nunca divergir do que "Ver fatura" mostra.
+      const billingDay = account.billingDay as number;
+      const dueDay = account.dueDay as number;
+      const dueDate = [-1, 0, 1]
+        .map(
+          (offset) =>
+            invoiceDates(today.getUTCFullYear(), today.getUTCMonth() + offset, billingDay, dueDay)
+              .dueDate,
+        )
+        .find((date) => {
+          const diffDays = Math.round((date.getTime() - today.getTime()) / ONE_DAY_MS);
+          return diffDays >= 0 && diffDays <= 3;
+        });
+      if (!dueDate) {
         continue;
       }
       const period = this.dayPeriod(dueDate);
@@ -192,8 +250,12 @@ export class NotificationsCheckerService {
     }
   }
 
-  private async checkDocumentPending(familyId: string, members: FamilyMember[]): Promise<void> {
-    const cutoff = new Date(Date.now() - ONE_DAY_MS);
+  private async checkDocumentPending(
+    familyId: string,
+    members: FamilyMember[],
+    now: Date,
+  ): Promise<void> {
+    const cutoff = new Date(now.getTime() - ONE_DAY_MS);
     const documents = await this.prisma.document.findMany({
       where: {
         familyId,
@@ -290,9 +352,8 @@ export class NotificationsCheckerService {
     return `${this.monthPeriod(date)}-${String(date.getUTCDate()).padStart(2, '0')}`;
   }
 
-  private todayUtc(): Date {
-    const now = new Date();
-    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  private startOfUtcDay(date: Date): Date {
+    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
   }
 
   private formatBrl(value: Prisma.Decimal): string {

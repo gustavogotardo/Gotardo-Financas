@@ -3,6 +3,11 @@ name: gotardo-prod
 # Stack de produção on-prem (E0.12 — marco ALFA).
 # Infra (postgres/redis/minio) fica somente na rede interna; exposto: Caddy (80/443).
 # Uso: DOMAIN=gotardo.exemplo.com docker compose -f compose.prod.yaml up -d --build
+# Imagens próprias: ${IMAGE_PREFIX:-gotardo-prod}-{api,web,ml,ocr,backup} (o
+# import-worker usa a da API). Imagens de terceiros fixadas por digest, com a tag
+# no comentário (o Dependabot propõe as atualizações).
+# mem_limit: o Node recebe --max-old-space-size em ~75% do limite, para o V8
+# coletar antes de o kernel matar o processo.
 
 x-logging: &default-logging
   driver: json-file
@@ -12,7 +17,7 @@ x-logging: &default-logging
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gotardo}
@@ -28,7 +33,7 @@ services:
     logging: *default-logging
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe # 7-alpine
     restart: unless-stopped
     command: redis-server --appendonly yes
     volumes:
@@ -60,6 +65,7 @@ services:
   minio-init:
     image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800
     restart: 'no'
+    init: true
     depends_on:
       minio:
         condition: service_healthy
@@ -77,15 +83,23 @@ services:
         exit 0
 
   api:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-api
     build:
       context: .
       dockerfile: Dockerfile
+      target: api
     restart: unless-stopped
+    init: true
+    mem_limit: 512m
+    # Migrations antes de subir; o exec deixa o node como filho direto do init.
     command:
       - sh
       - -c
-      - cd /app/packages/db && pnpm exec prisma migrate deploy && cd /app/apps/api && node dist/main.js
+      - node_modules/.bin/prisma migrate deploy --schema node_modules/@gotardo/db/prisma/schema.prisma && exec node dist/main.js
     environment:
+      NODE_OPTIONS: --max-old-space-size=384
+      # Só enfileira as importações; quem lê os arquivos é o import-worker.
+      IMPORT_WORKER: external
       DATABASE_URL: postgresql://${POSTGRES_USER:-gotardo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gotardo}?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?defina JWT_ACCESS_SECRET no .env}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
@@ -101,6 +115,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/v1/health']
       interval: 15s
@@ -109,19 +127,53 @@ services:
       start_period: 30s
     logging: *default-logging
 
+  # Mesma imagem da API, outro entrypoint (apps/api/src/worker.ts): lê os
+  # arquivos da fila de importação com limite de memória próprio. Cada leitura
+  # tem até IMPORT_PARSE_TIMEOUT_MS; passou disso, o job falha com a mensagem.
+  import-worker:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-api
+    restart: unless-stopped
+    init: true
+    mem_limit: 768m
+    command: ['node', 'dist/worker.js']
+    environment:
+      # A leitura do arquivo roda numa thread com heap próprio (até
+      # IMPORT_PARSE_MAX_OLD_GENERATION_MB, 256 por padrão): 384 + 256 cabem nos
+      # 768m com folga, e a thread estourada falha o job em vez de o container.
+      NODE_OPTIONS: --max-old-space-size=384
+      DATABASE_URL: postgresql://${POSTGRES_USER:-gotardo}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gotardo}?schema=public
+      REDIS_URL: redis://redis:6379
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gotardo}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?defina MINIO_ROOT_PASSWORD no .env}
+      ML_URL: http://ml:8000
+      ML_TIMEOUT_MS: '1500'
+      IMPORT_PARSE_TIMEOUT_MS: '60000'
+    depends_on:
+      # A API aplica as migrations; o worker só sobe depois dela.
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
   web:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-web
     build:
       context: .
       dockerfile: Dockerfile
+      target: web
     restart: unless-stopped
-    command:
-      - sh
-      - -c
-      - cd /app/apps/web && pnpm exec next start -p 3001
+    init: true
+    mem_limit: 384m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=256
     depends_on:
       - api
     healthcheck:
-      test: ['CMD', 'wget', '-qO-', 'http://localhost:3001']
+      # 127.0.0.1: o server.js do standalone escuta só em IPv4 (HOSTNAME=0.0.0.0)
+      # e, no container, localhost resolve primeiro para ::1.
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3001']
       interval: 15s
       timeout: 5s
       retries: 10
@@ -129,10 +181,12 @@ services:
     logging: *default-logging
 
   ml:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-ml
     build:
       context: ./services/ml
       dockerfile: Dockerfile
     restart: unless-stopped
+    mem_limit: 256m
     environment:
       DATA_DIR: /data
     volumes:
@@ -151,8 +205,19 @@ services:
       start_period: 10s
     logging: *default-logging
 
+  # OCR adiado (P3): só sobe com `--profile ocr`. Nenhum serviço o chama ainda.
+  ocr:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-ocr
+    build:
+      context: ./services/ocr
+      dockerfile: Dockerfile
+    profiles: ['ocr']
+    restart: unless-stopped
+    mem_limit: 256m
+    logging: *default-logging
+
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 # 2-alpine
     restart: unless-stopped
     ports:
       - '80:80'
@@ -169,8 +234,12 @@ services:
     logging: *default-logging
 
   backup:
+    image: ${IMAGE_PREFIX:-gotardo-prod}-backup
     build: ./deploy/backup
     restart: unless-stopped
+    # PID 1 seria o sh do laço, que ignora o SIGTERM: o stop levava 10 s e um SIGKILL.
+    init: true
+    mem_limit: 256m
     environment:
       PGHOST: postgres
       PGUSER: ${POSTGRES_USER:-gotardo}
@@ -179,8 +248,20 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gotardo}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?defina MINIO_ROOT_PASSWORD no .env}
-      BUCKET: ${MINIO_BUCKET:-gotardo}
+      # Bucket próprio, criado pelo minio-init (antes ia para gotardo/backups/db/).
+      BUCKET: gotardo-backups
       BACKUP_SCHEDULE_HOURS: ${BACKUP_SCHEDULE_HOURS:-24}
+      BACKUP_KEEP_DAILY_DAYS: ${BACKUP_KEEP_DAILY_DAYS:-7}
+      BACKUP_KEEP_WEEKLY_DAYS: ${BACKUP_KEEP_WEEKLY_DAYS:-28}
+    # unhealthy se o último backup falhou ou se o último sucesso tem mais de
+    # BACKUP_SCHEDULE_HOURS + 2 h (deploy/backup/healthcheck.sh). O primeiro
+    # backup roda ao subir o container; start_period cobre a duração dele.
+    healthcheck:
+      test: ['CMD', '/healthcheck.sh']
+      interval: 1m
+      timeout: 10s
+      retries: 1
+      start_period: 15m
     depends_on:
       postgres:
         condition: service_healthy

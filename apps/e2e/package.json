@@ -1,0 +1,16 @@
+{
+  "name": "@gotardo/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gotardo Finanças — testes de ponta a ponta (Playwright, Chromium) contra a stack de produção em HTTP local",
+  "scripts": {
+    "e2e": "playwright test",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.20.1",
+    "typescript": "^5.9.3"
+  }
+}

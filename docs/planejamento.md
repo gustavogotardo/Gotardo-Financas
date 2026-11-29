@@ -86,7 +86,10 @@ Sequência até o alfa (após E0.5/E0.6):
 - **E0.5/E0.6 — Autenticação e isolamento por tenant**: registro/login (argon2id),
   sessão JWT + refresh com rotação/revogação, guard global por tenant, convites e
   troca de papéis, rate limit. Correções: concessão de OWNER restrita ao OWNER,
-  rotação atômica no refresh e aceite de convite em transação.
+  rotação atômica no refresh e aceite de convite em transação. O rate limit só
+  passou a valer na revisão de 28/11/2026 (o `ThrottlerGuard` não estava
+  registrado); hoje fica no `ThrottlingModule`, com 600/min global e 5–10/min
+  nas rotas de `auth`.
 - **E0.8 — Contas e categorias**: CRUD de contas e categorias hierárquicas com
   isolamento por família; OWNER/ADMIN gerenciam, MEMBER/VIEWER leem. Proteção de
   ciclos na hierarquia e de exclusão com subcategorias. Coberta no dashboard:
@@ -105,6 +108,10 @@ Sequência até o alfa (após E0.5/E0.6):
 - **E0.12 — Deploy de produção (on-prem)**: `compose.prod.yaml` (postgres, redis,
   minio, api, web, ml), HTTPS via Caddy, backups `pg_dump` → MinIO com rotação de
   logs, migrações via `prisma migrate deploy`. Conclusão do marco **ALFA**. ✅
+  Revisão de 28/11/2026: o backup passou a falhar de forma visível (`pipefail`,
+  conferência do dump, healthcheck), com rotação de 7 diários e 4 semanais no bucket
+  `gotardo-backups`, `restore.sh` e `make prod-restore` (ver README). Pendente: cópia
+  para fora do servidor e backup do bucket de documentos.
 - **E0.13 — Front-end alfa (auth + dashboard)**: login/registro, sessão com
   refresh automático, dashboard com saldo total, receitas/despesas/resultado do
   mês, contas, categorias e transações — com criação de conta, categoria e
@@ -137,8 +144,41 @@ Sequência até o alfa (após E0.5/E0.6):
   via `?invite=<token>`. ✅
 - **E1.5 — PWA**: `manifest.webmanifest` (standalone, ícones 192/512 + maskable,
   apple-touch-icon), service worker com shell pré-cacheado, API GET
-  network-first com fallback ao cache (chave por `Authorization`) e página
-  `/offline`. Instalável e navegação offline no dia a dia. ✅
+  network-first com fallback ao cache e página `/offline`. Instalável e navegação
+  offline no dia a dia. ✅ Na revisão de 28/11/2026 descobriu-se que o service
+  worker nunca chegava a ser registrado (erro de sintaxe no `sw.js` e registro
+  preso ao evento `load`). Hoje há dois caches: `gotardo-shell-v2` (páginas, sem
+  dados) e `gotardo-api-v2` (respostas da API, chave só pela URL), e o da API é
+  apagado no logout, na sessão expirada e no início de cada sessão.
+- **E2.1 — Importação XLSX**: parser de planilhas na importação de extratos, ao
+  lado de OFX/QFX/CSV. Depois veio o PDF do Itaú (`parsers/pdf-itau.ts`, só PDF
+  com texto embutido; nenhum outro banco em PDF por enquanto). ✅
+- **E2.2 — Cartões de crédito**: `AccountType.CREDIT_CARD` com limite, dia de
+  fechamento e de vencimento (1 a 28), fatura por período (a que fecha no mês M
+  vence no mês M+1) e compras parceladas em 2 a 60 parcelas. ✅
+- **E2.3 — Dashboard v2**: dashboard componentizado, gráficos com Recharts e
+  responsividade mobile. Sem React Query/SWR: os dados continuam vindo de
+  `apiFetch` (`lib/use-dashboard-data.ts`). ✅
+- **E3.1 — Metas financeiras**: `FinancialGoal` e `FinancialGoalAllocation`, CRUD,
+  estratégias de contribuição (fixa, percentual, proporcional, oportunista),
+  viabilidade e risco; página `/metas`. ✅
+- **E3.2 — Alertas**: modelo `Notification`, verificação periódica de hora em hora
+  (`NotificationsCheckerService`) para 4 dos 7 tipos (orçamento estourado, meta em
+  risco, fatura perto do vencimento, importação pendente há mais de 24 h), sino de
+  notificações e tipos silenciados por usuário. Anomalia, duplicidade e
+  recorrência ainda não geram notificação. ✅
+- **E3.3 — Saúde financeira**: 7 indicadores (taxa de poupança, reserva de
+  emergência, comprometimento da renda, essenciais, fixos, diversificação da
+  renda e dívida/renda anual), com fontes de renda (`IncomeSource`), dívidas
+  (`Debt`/`DebtPayment`) e a classificação essencial/fixo das categorias. ✅
+- **E4.2 — Projeção de saldo**: motor de projeção do saldo futuro com cenários
+  (conservador, base, otimista, personalizado) e gráfico no dashboard. ✅
+- **Outros entregues**: transação atribuída a um membro da família (`memberId`),
+  edição em massa de transações, edição e exclusão de transações confirmadas
+  (com ajuste do saldo), saldo inicial na criação da conta e ajuste de saldo.
+  A revisão de 28/11/2026 acrescentou uma trava otimista (`updatedAt`) contra
+  saldo aplicado duas vezes em edições ou exclusões simultâneas, e o CI no
+  GitHub Actions.
 
 ### E0.5/E0.6 — Autenticação e isolamento por tenant
 
@@ -276,20 +316,27 @@ família na web, categorização e detecção de anomalias via ML, e PWA
 - **E1.5** — PWA (manifest, service worker, offline).
 - **E1.6** — Wrap-up: docs, deploy de produção e smoke final.
 
+### Em aberto
+
+- **E2.4 — Relatórios v2**: relatórios mensal e anual, exportação CSV.
+- **E2.5 — Testes de frontend**: o `apps/web` ainda não tem testes automatizados.
+- **E4.1 — OCR** (P3, adiado) e **E4.3 — Simulador**.
+- Itens restantes da revisão de 28/11/2026: exclusão de dados pela LGPD, imagens Docker enxutas e sem root, testes.
+
 ### Ambiente de teste (alfa on-prem)
 
 - **URL**: `http://<ip-do-servidor>/` (stack `compose.prod.yaml` / `make prod-up-local`).
-- **Usuário**: `alfa@example.com`
-- **Senha**: `SenhaForte123!`
-- Conta criada com papel `OWNER` e dados de demonstração (2 contas, categorias e
-  transações de agosto) para testar dashboard, relatórios e formulários.
+- **Acesso**: conta de demonstração com papel `OWNER` e dados de demonstração (2 contas,
+  categorias e transações de agosto) para testar dashboard, relatórios e formulários. As
+  credenciais não ficam no repositório: peça ao responsável pelo servidor.
 
 ## 5. Decisões de produto (registro)
 
 - **OCR adiado (P3)**: PDFs escaneados fora do MVP.
 - **Sem nuvem no lançamento**: servidor físico pequeno; caminho de migração preservado.
 - **BRL/LGPD**: moeda única no lançamento; mínimo necessário de dados pessoais;
-  direito a exclusão (soft-delete + purga).
+  direito a exclusão (soft-delete + purga). A exclusão ainda não existe na API
+  (item 12 da revisão de 28/11/2026).
 - **IDs opacos** (`cuid`) — evita enumeração de recursos entre tenants.
 
 ## 6. Riscos e observações

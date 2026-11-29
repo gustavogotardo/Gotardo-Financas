@@ -46,6 +46,9 @@ enum TransactionSource {
   IMPORT
   RECURRING
   OCR
+  /// Saldo inicial e ajuste de saldo: mudam Account.balance, mas não são receita nem
+  /// despesa (ficam fora de relatórios, indicadores, anomalias e sugestão de categoria).
+  ADJUSTMENT
 }
 
 enum RecurrenceFrequency {
@@ -98,6 +101,7 @@ enum NotificationType {
   DOCUMENT_PENDING
   ACCOUNT_DUE
   RECURRING_GENERATED
+  BALANCE_MISMATCH
 }
 
 enum NotificationSeverity {
@@ -381,14 +385,16 @@ model Transaction {
   updatedAt           DateTime          @updatedAt
   deletedAt           DateTime?
 
-  @@index([familyId])
-  @@index([accountId])
+  /// GET /transactions e relatórios: período e paginação por data dentro da
+  /// família. Também atende as consultas só por familyId (prefixo).
+  @@index([familyId, date])
+  /// Extrato da conta, fatura do cartão e deduplicação da importação.
+  @@index([accountId, date])
   @@index([categoryId])
   @@index([suggestedCategoryId])
   @@index([envelopeId])
   @@index([memberId])
   @@index([incomeSourceId])
-  @@index([date])
   @@index([installmentGroupId])
 }
 

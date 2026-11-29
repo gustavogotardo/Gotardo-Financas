@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -14,14 +15,17 @@ import type { AuthUser } from '../common/auth-user';
 import { CategorySuggesterService } from '../ml/category-suggester.service';
 import { PrismaService } from '../prisma/prisma.module';
 import { StorageService } from '../storage/storage.service';
-import { parseCsv, decodeText } from './parsers/csv';
-import { parseOfx } from './parsers/ofx';
-import { parseXlsx } from './parsers/xlsx';
-import { parseItauPdf } from './parsers/pdf-itau';
 import { normalizeDescription, type ParsedTransaction } from './parsers/types';
+import {
+  DEFAULT_PARSE_MAX_OLD_GENERATION_MB,
+  DEFAULT_PARSE_TIMEOUT_MS,
+  PARSE_THREAD_ENTRY,
+  parseInThread,
+} from './parse-in-thread';
 
 const ALLOWED_EXTENSIONS = new Set(['ofx', 'qfx', 'csv', 'xlsx', 'pdf']);
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
+export const IMPORT_QUEUE = 'imports';
 
 const DOCUMENT_SELECT = {
   id: true,
@@ -65,25 +69,52 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly suggester: CategorySuggesterService,
+    @Inject(PARSE_THREAD_ENTRY) private readonly parseEntry: string,
   ) {}
 
+  /**
+   * Sem `REDIS_URL` não há fila: o upload processa o arquivo na hora (dev e
+   * e2e). Com Redis, a API enfileira; o Worker roda no mesmo processo, a não
+   * ser que `IMPORT_WORKER=external`, quando quem processa é o `worker.ts`
+   * (serviço `import-worker` do compose.prod.yaml), que chama `startWorker`.
+   */
   async onModuleInit(): Promise<void> {
     const url = this.config.get<string>('REDIS_URL');
     if (!url) {
       return;
     }
-    const connection = { url };
-    this.queue = new Queue('imports', { connection });
+    this.queue = new Queue(IMPORT_QUEUE, { connection: { url } });
+    if (this.config.get<string>('IMPORT_WORKER') !== 'external') {
+      this.startWorker();
+    }
+  }
+
+  /** Começa a consumir a fila de importação neste processo. */
+  startWorker(): void {
+    const url = this.config.get<string>('REDIS_URL');
+    if (!url) {
+      throw new Error('REDIS_URL não definida: o worker de importação precisa do Redis');
+    }
+    if (this.worker) {
+      return;
+    }
     this.worker = new Worker(
-      'imports',
+      IMPORT_QUEUE,
       async (job) => {
         await this.process(job.data as ImportJob);
       },
-      { connection },
+      {
+        connection: { url },
+        // A leitura roda em outra thread e o laço de eventos fica livre para
+        // renovar a trava; mesmo assim a trava dura mais que o prazo de leitura,
+        // para o job nunca ser dado como travado (stalled) e reprocessado.
+        lockDuration: Math.max(30_000, this.parseTimeoutMs() + 15_000),
+      },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.error(`Job de importação ${job?.id} falhou: ${error.message}`);
     });
+    this.logger.log('Worker de importação consumindo a fila');
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -108,7 +139,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     }
     const ext = extname(file.originalname).replace('.', '').toLowerCase();
     if (!ALLOWED_EXTENSIONS.has(ext)) {
-      throw new BadRequestException('Formato não suportado (use OFX/QFX, CSV ou XLSX)');
+      throw new BadRequestException(
+        'Formato não suportado (use OFX/QFX, CSV, XLSX ou PDF do Itaú)',
+      );
     }
     await this.ensureAccount(user, accountId);
 
@@ -145,17 +178,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     try {
       const buffer = await this.storage.get(document.storageKey);
       const ext = extname(document.storageKey).replace('.', '').toLowerCase();
-      let parsed: ParsedTransaction[];
-      if (ext === 'csv') {
-        parsed = parseCsv(decodeText(buffer));
-      } else if (ext === 'xlsx') {
-        parsed = await parseXlsx(buffer);
-      } else if (ext === 'pdf') {
-        // Só o extrato do Itaú por enquanto — ver parsers/pdf-itau.ts.
-        parsed = await parseItauPdf(buffer);
-      } else {
-        parsed = parseOfx(decodeText(buffer));
-      }
+      const parsed = await this.parseWithTimeout(ext, buffer);
 
       const existing = await this.findExistingKeys(familyId, accountId);
       const toCreate = parsed.filter((tx) => !existing.has(this.txKey(tx)));
@@ -245,11 +268,31 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
 
   private async ensureAccount(user: AuthUser, accountId: string): Promise<void> {
     const account = await this.prisma.account.findFirst({
-      where: { id: accountId, familyId: user.familyId },
+      where: { id: accountId, familyId: user.familyId, deletedAt: null },
     });
     if (!account) {
-      throw new BadRequestException('Conta não encontrada');
+      throw new NotFoundException('Conta não encontrada');
     }
+  }
+
+  /**
+   * Lê o arquivo numa thread separada (parse-in-thread.ts), com prazo
+   * (IMPORT_PARSE_TIMEOUT_MS, 60 s) e limite de memória
+   * (IMPORT_PARSE_MAX_OLD_GENERATION_MB, 256 MB). Estourado o prazo, a thread é
+   * encerrada e o job falha com a mensagem.
+   */
+  private parseWithTimeout(ext: string, buffer: Buffer): Promise<ParsedTransaction[]> {
+    return parseInThread(this.parseEntry, ext, buffer, {
+      timeoutMs: this.parseTimeoutMs(),
+      maxOldGenerationSizeMb: Number(
+        this.config.get<string>('IMPORT_PARSE_MAX_OLD_GENERATION_MB') ??
+          DEFAULT_PARSE_MAX_OLD_GENERATION_MB,
+      ),
+    });
+  }
+
+  private parseTimeoutMs(): number {
+    return Number(this.config.get<string>('IMPORT_PARSE_TIMEOUT_MS') ?? DEFAULT_PARSE_TIMEOUT_MS);
   }
 
   private async findExistingKeys(familyId: string, accountId: string): Promise<Set<string>> {

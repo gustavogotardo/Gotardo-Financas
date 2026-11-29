@@ -1,7 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import { detectHeaderIndex, findColumn, parseAmount, parseBrDate } from './csv';
-import { normalizeDescription, typeFromAmount, unsignedAmount, type ParsedTransaction } from './types';
+import {
+  normalizeDescription,
+  typeFromAmount,
+  unsignedAmount,
+  type ParsedTransaction,
+} from './types';
 
 /**
  * A cell value resolved to a "primitive" shape: native Date/number/string, or
@@ -56,7 +61,9 @@ function resolvedToText(value: ResolvedCell): string {
 }
 
 function isEmptyCell(value: ResolvedCell | undefined): boolean {
-  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+  return (
+    value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
+  );
 }
 
 function pad2(n: number): string {

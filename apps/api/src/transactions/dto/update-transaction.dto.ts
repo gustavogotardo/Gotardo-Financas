@@ -1,4 +1,5 @@
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
+import { toTransactionDate } from '../../common/calendar-date';
 import {
   IsDate,
   IsEnum,
@@ -8,8 +9,10 @@ import {
   IsString,
   MaxLength,
   MinLength,
+  NotEquals,
 } from 'class-validator';
 import { PaymentMethod, TransactionSource, TransactionStatus, TransactionType } from '@gotardo/db';
+import { ADJUSTMENT_SOURCE_MESSAGE } from './create-transaction.dto';
 
 // Uma string vazia num campo de referência opcional/anulável (categoryId/
 // envelopeId/incomeSourceId) é tratada como equivalente a `null` explícito
@@ -54,8 +57,9 @@ export class UpdateTransactionDto {
   @IsPositive()
   amount?: number;
 
+  /** Dia da transação: `AAAA-MM-DD`, ou data/hora (vale o dia em Brasília). Gravada às 12:00 UTC. */
   @IsOptional()
-  @Type(() => Date)
+  @Transform(({ value }) => toTransactionDate(value))
   @IsDate()
   date?: Date;
 
@@ -69,6 +73,7 @@ export class UpdateTransactionDto {
 
   @IsOptional()
   @IsEnum(TransactionSource)
+  @NotEquals(TransactionSource.ADJUSTMENT, { message: ADJUSTMENT_SOURCE_MESSAGE })
   source?: TransactionSource;
 
   @IsOptional()

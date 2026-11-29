@@ -1,0 +1,76 @@
+# Mantém atualizados os digests das imagens (Dockerfiles e compose), as
+# dependências npm do monorepo e as actions do CI. Semanal, agrupado para não
+# abrir um PR por pacote. As dependências Python (uv.lock) ficam para o
+# `uv lock --upgrade` manual (Makefile, py-install).
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /services/ml
+      - /services/ocr
+      - /deploy/backup
+    schedule:
+      interval: weekly
+    # Só o digest da mesma tag. Trocar de versão é decisão à parte: Postgres
+    # novo exige migrar o diretório de dados, Python novo sai do requires-python
+    # dos serviços e o Node fica no 22 (ver o ignore do npm abaixo).
+    ignore:
+      - dependency-name: 'postgres'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'redis'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'python'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'alpine'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      docker:
+        patterns: ['*']
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+    schedule:
+      interval: weekly
+    # Só o digest da mesma tag. Trocar de versão é decisão à parte: Postgres
+    # novo exige migrar o diretório de dados, Python novo sai do requires-python
+    # dos serviços e o Node fica no 22 (ver o ignore do npm abaixo).
+    ignore:
+      - dependency-name: 'postgres'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'redis'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'node'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'python'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+      - dependency-name: 'alpine'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      docker-compose:
+        patterns: ['*']
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    # NestJS fica no 11 (revisão g2): os pacotes do 12 são só ESM, e o Jest só
+    # os carrega no Node 24.9 ou mais novo. O projeto roda Node 22.
+    ignore:
+      - dependency-name: '@nestjs/*'
+        update-types: ['version-update:semver-major']
+    groups:
+      npm-minor-patch:
+        update-types: ['minor', 'patch']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

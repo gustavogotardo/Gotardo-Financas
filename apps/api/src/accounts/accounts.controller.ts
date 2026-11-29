@@ -4,6 +4,7 @@ import { AccountsService, type AccountInvoice, type AccountRecord } from './acco
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AdjustBalanceDto } from './dto/adjust-balance.dto';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
 
@@ -34,6 +35,16 @@ export class AccountsController {
     @Query('period') period?: string,
   ): Promise<AccountInvoice> {
     return this.accounts.getInvoice(user, id, period);
+  }
+
+  @Roles(FamilyRole.OWNER, FamilyRole.ADMIN)
+  @Post(':id/balance-adjustment')
+  adjustBalance(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdjustBalanceDto,
+  ): Promise<AccountRecord> {
+    return this.accounts.adjustBalance(user, id, dto);
   }
 
   @Roles(FamilyRole.OWNER, FamilyRole.ADMIN)

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   apiFetch,
+  apiFetchAllPages,
   type AccountRecord,
   type AccountStatement,
   type AnomalyRow,
@@ -65,6 +66,8 @@ export function useDashboardData(
   const load = useCallback(async () => {
     setError(null);
     const range = monthRange(month);
+    // Transações só do mês exibido: dias inteiros, como nos relatórios.
+    const transactionsQuery = new URLSearchParams({ from: range.from, to: range.to, limit: '500' });
     try {
       const accounts = await apiFetch<AccountRecord[]>('/api/v1/accounts');
       const accountId = statementAccountId || accounts[0]?.id || '';
@@ -105,7 +108,7 @@ export function useDashboardData(
               `/api/v1/reports/account-statement/${accountId}?from=${range.from}&to=${range.to}`,
             )
           : Promise.resolve(null),
-        apiFetch<TransactionRecord[]>('/api/v1/transactions'),
+        apiFetchAllPages<TransactionRecord>(`/api/v1/transactions?${transactionsQuery}`),
       ]);
       setData({
         accounts,

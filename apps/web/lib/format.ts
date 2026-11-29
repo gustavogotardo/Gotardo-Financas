@@ -12,28 +12,35 @@ export function formatDate(iso: string): string {
   return d.toLocaleDateString('pt-BR');
 }
 
+/**
+ * Valor digitado num campo de dinheiro: aceita vírgula decimal ("1500,75"),
+ * como o teclado pt-BR manda. Vazio vale 0; texto que não é número dá NaN.
+ */
+export function parseDecimalInput(raw: string): number {
+  return Number(raw.trim().replace(',', '.'));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function toISODate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+/**
+ * O dia (YYYY-MM-DD) de `date` no calendário local, não em UTC. O
+ * `toISOString` da meia-noite local cai no dia anterior em fusos positivos, e
+ * à noite já é o dia seguinte em fusos negativos (ex.: BRT/UTC-3).
+ */
+export function localISODate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
-/**
- * Data de hoje no calendário local (YYYY-MM-DD), não em UTC. `toISODate` usa
- * o dia em UTC, que já é o dia seguinte à noite em fusos negativos (ex.:
- * BRT/UTC-3) — usar isso para pré-preencher um campo de data adianta o dia
- * por engano.
- */
+/** Data de hoje no calendário local (YYYY-MM-DD). */
 export function todayLocalISODate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return localISODate(new Date());
 }
 
 export function monthRange(reference = new Date()): { from: string; to: string } {
@@ -41,7 +48,7 @@ export function monthRange(reference = new Date()): { from: string; to: string }
   const month = reference.getMonth();
   const from = new Date(year, month, 1);
   const to = new Date(year, month + 1, 0);
-  return { from: toISODate(from), to: toISODate(to) };
+  return { from: localISODate(from), to: localISODate(to) };
 }
 
 /** Range spanning `monthsBack` full calendar months ending in the current month. */
@@ -49,7 +56,7 @@ export function monthsRange(monthsBack: number): { from: string; to: string } {
   const now = new Date();
   const to = new Date(now.getFullYear(), now.getMonth() + 1, 0);
   const from = new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1), 1);
-  return { from: toISODate(from), to: toISODate(to) };
+  return { from: localISODate(from), to: localISODate(to) };
 }
 
 const MONTH_ABBREVIATIONS = [
@@ -174,6 +181,7 @@ const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
   DOCUMENT_PENDING: 'Importação pendente',
   ACCOUNT_DUE: 'Fatura vencendo',
   RECURRING_GENERATED: 'Recorrência gerada',
+  BALANCE_MISMATCH: 'Saldo divergente',
 };
 
 export function notificationTypeLabel(type: string): string {

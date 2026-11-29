@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { apiFetch, type AccountRecord } from '@/lib/api';
-import { accountTypeLabel, brl } from '@/lib/format';
+import { accountTypeLabel, brl, parseDecimalInput } from '@/lib/format';
 import { Button, Card, ErrorBox, Field, Input } from '@/components/ui';
 import { AccountForm } from '@/components/account-form';
 import { InvoiceView } from '@/components/invoice-view';
@@ -16,8 +16,10 @@ type Props = {
 // Não existe um campo de saldo editável na conta — o saldo é sempre derivado
 // da soma das transações confirmadas (ver balanceDelta() na API). Para
 // reconciliar com o banco de verdade (ex.: depois de importar um extrato que
-// não cobre todo o histórico), este formulário lança uma transação de ajuste
-// confirmada pela diferença, em vez de escrever direto no saldo.
+// não cobre todo o histórico), este formulário manda o saldo correto para
+// POST /accounts/:id/balance-adjustment: a API calcula a diferença e lança um
+// "Ajuste de saldo" (source ADJUSTMENT), que muda o saldo mas fica fora dos
+// relatórios.
 function BalanceAdjustForm({
   account,
   onCancel,
@@ -33,28 +35,20 @@ function BalanceAdjustForm({
 
   async function onSubmit() {
     setError(null);
-    const target = Number(value.replace(',', '.'));
+    const target = parseDecimalInput(value);
     if (Number.isNaN(target)) {
       setError('Informe um valor numérico válido.');
       return;
     }
-    const delta = target - Number(account.balance);
-    if (delta === 0) {
+    if (target === Number(account.balance)) {
       onCancel();
       return;
     }
     setSubmitting(true);
     try {
-      await apiFetch('/api/v1/transactions', {
+      await apiFetch(`/api/v1/accounts/${account.id}/balance-adjustment`, {
         method: 'POST',
-        body: JSON.stringify({
-          description: 'Ajuste de saldo',
-          amount: Math.abs(delta),
-          type: delta >= 0 ? 'INCOME' : 'EXPENSE',
-          status: 'CONFIRMED',
-          accountId: account.id,
-          date: new Date().toISOString(),
-        }),
+        body: JSON.stringify({ balance: target }),
       });
       await onDone();
     } catch (err) {

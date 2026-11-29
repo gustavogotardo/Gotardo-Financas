@@ -11,6 +11,8 @@ coverage/
 *.tsbuildinfo
 .next/
 .vercel
+# Gerado pelo Next (dev, build e typegen) e diferente em cada um; não versionar.
+next-env.d.ts
 
 # Python
 __pycache__/

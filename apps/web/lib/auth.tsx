@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, getTokens, setTokens, type AuthTokens, type MeResponse } from './api';
+import { clearApiCache } from './pwa-cache';
 
 type RegisterPayload = {
   name: string;
@@ -45,7 +46,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
     void bootstrap();
-    const onSessionExpired = () => setUser(null);
+    const onSessionExpired = () => {
+      setUser(null);
+      // Sessão encerrada sem logout explícito: os dados também saem do aparelho.
+      void clearApiCache();
+    };
     window.addEventListener('gotardo:session-expired', onSessionExpired);
     return () => {
       active = false;
@@ -53,17 +58,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Início de sessão (login, registro ou convite). A chave do cache da API no
+  // service worker é só a URL: se outro usuário fechou o navegador sem sair, as
+  // respostas dele ainda estão lá e apareceriam offline para quem entra agora.
+  // Por isso o cache é apagado antes de gravar os tokens novos (e, portanto,
+  // antes da primeira resposta da nova sessão).
+  const startSession = useCallback(
+    async (tokens: AuthTokens) => {
+      await clearApiCache();
+      applyTokens(tokens);
+      const me = await apiFetch<MeResponse>('/api/v1/auth/me');
+      setUser(me);
+    },
+    [applyTokens],
+  );
+
   const login = useCallback(
     async (email: string, password: string) => {
       const tokens = await apiFetch<AuthTokens>('/api/v1/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
-      applyTokens(tokens);
-      const me = await apiFetch<MeResponse>('/api/v1/auth/me');
-      setUser(me);
+      await startSession(tokens);
     },
-    [applyTokens],
+    [startSession],
   );
 
   const register = useCallback(
@@ -72,11 +90,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      applyTokens(tokens);
-      const me = await apiFetch<MeResponse>('/api/v1/auth/me');
-      setUser(me);
+      await startSession(tokens);
     },
-    [applyTokens],
+    [startSession],
   );
 
   const acceptInvitation = useCallback(
@@ -85,32 +101,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         method: 'POST',
         body: JSON.stringify({ token, name, password }),
       });
-      applyTokens(tokens);
-      const me = await apiFetch<MeResponse>('/api/v1/auth/me');
-      setUser(me);
+      await startSession(tokens);
     },
-    [applyTokens],
+    [startSession],
   );
 
   const logout = useCallback(async () => {
-    const current = getTokens();
-    if (current?.refreshToken) {
-      try {
-        await apiFetch<void>('/api/v1/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ refreshToken: current.refreshToken }),
-        });
-      } catch {
-        // ignora falha no logout
-      }
+    try {
+      // Revoga o refresh token do cookie e apaga o cookie.
+      await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }, false);
+    } catch {
+      // ignora falha no logout
     }
     applyTokens(null);
+    await clearApiCache();
   }, [applyTokens]);
 
   return (
-    <AuthContext.Provider
-      value={{ user, loading, login, register, acceptInvitation, logout }}
-    >
+    <AuthContext.Provider value={{ user, loading, login, register, acceptInvitation, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,10 +1,19 @@
 name: gotardo-prod
 
-# Override local para teste da alfa sem DNS público: Caddy com TLS interno.
-# Uso: docker compose -f compose.prod.yaml -f compose.prod.local.yaml up -d --build
-# (target `make prod-up-local`)
+# Override da alfa em HTTP puro (sem DNS público nem certificado): o Caddy usa o
+# deploy/caddy/Caddyfile.local, só HTTP, sem HSTS.
+# Uso: make prod-up-local
+#
+# Só este override repassa AUTH_COOKIE_INSECURE à API: em HTTP o navegador
+# descarta o cookie de sessão Secure. O compose.prod.yaml sozinho (HTTPS) não a
+# repassa, então a stack com HTTPS não consegue ligá-la nem por engano. Sai
+# quando a alfa tiver HTTPS.
 
 services:
+  api:
+    environment:
+      AUTH_COOKIE_INSECURE: ${AUTH_COOKIE_INSECURE:-false}
+
   caddy:
     volumes:
       - ./deploy/caddy/Caddyfile.local:/etc/caddy/Caddyfile:ro

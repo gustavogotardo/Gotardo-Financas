@@ -1,6 +1,11 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
 
-export type AuthTokens = { accessToken: string; refreshToken: string };
+/**
+ * Sessão no navegador: só o access token (vida curta), dividido entre as abas
+ * pelo localStorage. O refresh token fica no cookie httpOnly `gotardo_refresh`,
+ * que o JavaScript não lê; por isso a API tem de estar na mesma origem da web.
+ */
+export type AuthTokens = { accessToken: string; expiresIn?: number };
 
 export type MeResponse = {
   id: string;
@@ -66,6 +71,8 @@ export type TransactionRecord = {
   amount: string;
   type: string;
   status: string;
+  /** MANUAL, IMPORT, RECURRING, OCR ou ADJUSTMENT (saldo inicial / ajuste de saldo). */
+  source: string;
   paymentMethod: string | null;
   account: { id: string; name: string } | null;
   category: { id: string; name: string; parentId: string | null } | null;
@@ -152,6 +159,8 @@ export type CreateAccountInput = {
   creditLimit?: number;
   billingDay?: number;
   dueDay?: number;
+  /** Só na criação. Vira a transação "Saldo inicial" (source ADJUSTMENT). */
+  openingBalance?: number;
 };
 
 export type CreateCategoryInput = {
@@ -415,7 +424,16 @@ export function getTokens(): AuthTokens | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(TOKENS_KEY);
-    return raw ? (JSON.parse(raw) as AuthTokens) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthTokens & { refreshToken?: unknown };
+    // Transição para o cookie (revisão #11): uma sessão antiga ainda tem o
+    // refresh token no localStorage. Ela é descartada e o usuário entra de novo
+    // uma vez; refresh pelo corpo não é mais aceito pela API.
+    if ('refreshToken' in parsed || typeof parsed.accessToken !== 'string') {
+      window.localStorage.removeItem(TOKENS_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -436,6 +454,13 @@ function dispatchSessionExpired(): void {
 
 const REFRESH_LOCK_KEY = 'gotardo.refresh-lock';
 const REFRESH_LOCK_TTL_MS = 8000;
+/**
+ * Quanto a aba espera, depois de um refresh recusado, pelo token que outra aba
+ * possa estar gravando. Na corrida entre abas a API troca o cookie para uma e
+ * dá 401 à outra (janela de tolerância, sem revogar), e esse 401 pode chegar
+ * antes de a vencedora gravar o token novo.
+ */
+const LOST_RACE_WAIT_MS = 2000;
 
 function tryAcquireRefreshLock(): boolean {
   if (typeof window === 'undefined') return true;
@@ -461,14 +486,18 @@ function releaseRefreshLock(): void {
   }
 }
 
-function waitForRotatedTokens(previous: AuthTokens): Promise<AuthTokens> {
+/** A aba que perdeu a corrida espera a vencedora gravar um access token novo. */
+function waitForRotatedTokens(
+  previous: AuthTokens,
+  timeoutMs = REFRESH_LOCK_TTL_MS,
+): Promise<AuthTokens> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const check = () => {
       const tokens = getTokens();
-      if (tokens && tokens.refreshToken !== previous.refreshToken) {
+      if (tokens && tokens.accessToken !== previous.accessToken) {
         resolve(tokens);
-      } else if (Date.now() - started > REFRESH_LOCK_TTL_MS) {
+      } else if (Date.now() - started > timeoutMs) {
         reject(new ApiError(401, 'Sessão expirada. Faça login novamente.'));
       } else {
         setTimeout(check, 120);
@@ -483,23 +512,24 @@ async function refreshTokens(): Promise<AuthTokens> {
 
   refreshPromise = (async () => {
     const current = getTokens();
-    if (!current?.refreshToken) {
+    if (!current) {
       throw new ApiError(401, 'Sessão expirada. Faça login novamente.');
     }
     if (!tryAcquireRefreshLock()) {
       return waitForRotatedTokens(current);
     }
     try {
+      // O refresh token vai sozinho no cookie (mesma origem, Path=/api/v1/auth).
       const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: current.refreshToken }),
+        credentials: 'same-origin',
       });
       if (!res.ok) {
-        const tokens = getTokens();
-        if (tokens && tokens.refreshToken !== current.refreshToken) {
-          return tokens;
-        }
+        // Outra aba pode ter renovado nesse meio-tempo (a API dá 401 ao cookie
+        // já trocado): vale o access token novo que ela gravou, ou que ainda
+        // vai gravar logo em seguida.
+        const rotated = await waitForRotatedTokens(current, LOST_RACE_WAIT_MS).catch(() => null);
+        if (rotated) return rotated;
         setTokens(null);
         dispatchSessionExpired();
         throw new ApiError(401, 'Sessão expirada. Faça login novamente.');
@@ -517,11 +547,12 @@ async function refreshTokens(): Promise<AuthTokens> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(
+/** Faz a requisição autenticada (401 → refresh → nova tentativa) e lança ApiError se não for 2xx. */
+async function apiRequest(
   path: string,
   init: RequestInit = {},
   allowRetry = true,
-): Promise<T> {
+): Promise<Response> {
   const tokens = getTokens();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -533,9 +564,9 @@ export async function apiFetch<T>(
 
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
 
-  if (res.status === 401 && allowRetry && tokens?.refreshToken) {
+  if (res.status === 401 && allowRetry && tokens?.accessToken) {
     await refreshTokens();
-    return apiFetch<T>(path, init, false);
+    return apiRequest(path, init, false);
   }
 
   if (!res.ok) {
@@ -549,9 +580,40 @@ export async function apiFetch<T>(
     }
     throw new ApiError(res.status, message);
   }
+  return res;
+}
 
+export async function apiFetch<T>(
+  path: string,
+  init: RequestInit = {},
+  allowRetry = true,
+): Promise<T> {
+  const res = await apiRequest(path, init, allowRetry);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** Cabeçalho com o cursor da próxima página nas listagens paginadas (GET /transactions). */
+export const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
+
+/**
+ * Busca todas as páginas de uma listagem paginada por cursor, seguindo o
+ * cabeçalho X-Next-Cursor. Para em `maxPages` com erro em vez de mostrar uma
+ * lista cortada sem avisar.
+ */
+export async function apiFetchAllPages<T>(path: string, maxPages = 20): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const separator = path.includes('?') ? '&' : '?';
+    const res = await apiRequest(
+      cursor ? `${path}${separator}cursor=${encodeURIComponent(cursor)}` : path,
+    );
+    items.push(...((await res.json()) as T[]));
+    cursor = res.headers.get(NEXT_CURSOR_HEADER);
+    if (!cursor) return items;
+  }
+  throw new ApiError(0, 'Muitos registros no período para mostrar de uma vez.');
 }
 
 export async function apiUpload<T>(
@@ -567,7 +629,7 @@ export async function apiUpload<T>(
 
   const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: formData });
 
-  if (res.status === 401 && allowRetry && tokens?.refreshToken) {
+  if (res.status === 401 && allowRetry && tokens?.accessToken) {
     await refreshTokens();
     return apiUpload<T>(path, formData, false);
   }

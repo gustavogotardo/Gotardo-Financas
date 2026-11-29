@@ -65,9 +65,7 @@ export function NotificationBell() {
           `/api/v1/notifications/${notification.id}/read`,
           { method: 'PATCH' },
         );
-        setNotifications((current) =>
-          current.map((n) => (n.id === updated.id ? updated : n)),
-        );
+        setNotifications((current) => current.map((n) => (n.id === updated.id ? updated : n)));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Falha ao marcar como lida.');
       }

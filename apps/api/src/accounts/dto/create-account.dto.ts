@@ -48,4 +48,15 @@ export class CreateAccountDto {
   @Min(1)
   @Max(28)
   dueDay?: number;
+
+  /**
+   * Saldo que a conta já tinha antes de entrar no app. Vira uma transação
+   * "Saldo inicial" com source ADJUSTMENT, criada junto com a conta. Pode ser
+   * negativo (ex.: fatura de cartão em aberto).
+   */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(-9_999_999_999.99)
+  @Max(9_999_999_999.99)
+  openingBalance?: number;
 }

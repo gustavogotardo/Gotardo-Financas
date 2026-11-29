@@ -1,0 +1,153 @@
+# CI: lint, typecheck, build e testes em todo PR e em push na main.
+#
+# Os testes da API (incluindo os e2e em apps/api/src/e2e) usam o Postgres
+# (localhost:5433, credenciais do .env.test) e o Redis (localhost:6380) da stack
+# de teste. Só o import-worker.e2e define REDIS_URL; os demais specs processam a
+# importação inline, e nenhum define MINIO_ENDPOINT (o StorageService grava no
+# disco local). Se algum spec passar a usar o MinIO (9100), o Silo precisa de
+# `server /data` como comando, o que `services:` não permite: suba-o com
+# `docker run` num passo.
+#
+# O `pnpm test` roda pelo Turbo os testes da API (Jest) e os da web (Vitest +
+# Testing Library, jsdom). Os testes de ponta a ponta (Playwright, apps/e2e)
+# ficam no job `e2e`, que roda em todo PR (e também pelo "Run workflow").
+name: CI
+
+# Push só na main: numa branch com PR aberto, o pull_request já roda; com
+# `push` em todas as branches, cada push rodava o workflow duas vezes.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node (lint, typecheck, build, testes da API e da web)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16-alpine
+        env:
+          POSTGRES_USER: gotardo_test
+          POSTGRES_PASSWORD: gotardo_test
+          POSTGRES_DB: gotardo_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U gotardo_test -d gotardo_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe # 7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sem `version`: usa o `packageManager` do package.json da raiz.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      # Pega o que só o `next build` acusa (páginas, rotas, imports do servidor).
+      - run: pnpm build
+
+      # Equivale ao `make test-db-setup`, que faz `docker exec` num container
+      # pelo nome (não existe no Actions).
+      - name: Aplica as migrações no banco de teste
+        run: pnpm --filter @gotardo/db exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public
+
+      - run: pnpm test
+
+      # Testes de unidade das funções de cálculo e dos parsers, com mínimo de
+      # 90% de cobertura nesses arquivos (jest.calc-coverage.config.js).
+      - run: pnpm --filter @gotardo/api test:calc-coverage
+
+  # Playwright contra a stack de produção em HTTP local (make e2e-up: projeto
+  # gotardo-e2e, Caddy na 8180). Roda em todo PR, em push na main e pelo
+  # "Run workflow".
+  e2e:
+    name: E2E (Playwright, Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @gotardo/e2e exec playwright install --with-deps chromium
+
+      # Build das imagens e subida da stack; espera a API e a web pelo Caddy.
+      - run: make e2e-up
+
+      - run: pnpm --filter @gotardo/e2e e2e
+
+      - name: Logs da stack
+        if: failure()
+        run: >-
+          docker compose -p gotardo-e2e --env-file apps/e2e/e2e.env -f compose.prod.yaml
+          -f compose.prod.local.yaml -f apps/e2e/compose.e2e.yaml logs --no-color > e2e-stack.log
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/e2e/playwright-report
+            apps/e2e/test-results
+            e2e-stack.log
+          retention-days: 14
+
+  python:
+    name: Python (ruff e pytest dos serviços)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mesma versão das imagens de produção (services/*/Dockerfile) e do
+      # .python-version de cada serviço.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - uses: astral-sh/setup-uv@v6
+
+      - run: make py-install
+
+      - run: make py-lint
+
+      - run: make py-test

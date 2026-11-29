@@ -1,22 +1,46 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import { FamilyRole } from '@gotardo/db';
 import { TransactionsService, type TransactionRecord } from './transactions.service';
 import type { AuthUser } from '../common/auth-user';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
+import { ListTransactionsQueryDto } from './dto/list-transactions-query.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+
+export const NEXT_CURSOR_HEADER = 'X-Next-Cursor';
 
 @Controller('transactions')
 export class TransactionsController {
   constructor(private readonly transactions: TransactionsService) {}
 
+  /**
+   * O corpo continua sendo a lista (uma página). Quando há mais linhas, o
+   * cabeçalho X-Next-Cursor traz o `cursor` da próxima página.
+   */
   @Get()
-  list(
+  async list(
     @CurrentUser() user: AuthUser,
-    @Query('memberId') memberId?: string,
+    @Query() query: ListTransactionsQueryDto,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<TransactionRecord[]> {
-    return this.transactions.list(user, memberId);
+    const { items, nextCursor } = await this.transactions.list(user, query);
+    if (nextCursor) {
+      res.setHeader(NEXT_CURSOR_HEADER, nextCursor);
+    }
+    return items;
   }
 
   @Roles(FamilyRole.OWNER, FamilyRole.ADMIN)

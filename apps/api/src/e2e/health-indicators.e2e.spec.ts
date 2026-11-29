@@ -15,6 +15,7 @@ import { DebtsModule } from '../debts/debts.module';
 import { ReportsModule } from '../reports/reports.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 process.env.DATABASE_URL =
   'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
@@ -22,7 +23,7 @@ process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
 process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 
-type TokensResponse = { accessToken: string; refreshToken: string };
+type TokensResponse = { accessToken: string };
 type MeResponse = { id: string; email: string; role: string; familyId: string };
 type AccountResponse = { id: string; name: string; balance: string };
 type CategoryResponse = {
@@ -159,6 +160,7 @@ describe('Indicadores de saúde financeira (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     await prisma.$transaction([
       prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
       prisma.debtPayment.deleteMany({ where: { debt: { familyId: { in: createdFamilies } } } }),

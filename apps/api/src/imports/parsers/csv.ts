@@ -1,5 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
-import { normalizeDescription, typeFromAmount, unsignedAmount, type ParsedTransaction } from './types';
+import {
+  normalizeDescription,
+  typeFromAmount,
+  unsignedAmount,
+  type ParsedTransaction,
+} from './types';
 
 export function decodeText(buffer: Buffer): string {
   const utf8 = buffer.toString('utf8');

@@ -16,13 +16,20 @@ import { ReportsModule } from '../reports/reports.module';
 import { HealthModule } from '../health/health.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 process.env.DATABASE_URL = 'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
 process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
 process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 
-type TokensResponse = { accessToken: string; refreshToken: string; expiresIn: number };
+type TokensResponse = { accessToken: string; expiresIn: number };
+
+/** `gotardo_refresh=<valor>` do Set-Cookie (o refresh token só vai no cookie). */
+const refreshCookie = (res: request.Response): string =>
+  ((res.headers['set-cookie'] as unknown as string[] | undefined) ?? [])
+    .find((c) => c.startsWith('gotardo_refresh='))
+    ?.split(';')[0] ?? '';
 type MeResponse = {
   id: string;
   email: string;
@@ -80,6 +87,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     if (createdFamilies.length > 0) {
       await prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } });
       await prisma.envelopeAllocation.deleteMany({
@@ -118,7 +126,8 @@ describe('Auth e isolamento de tenant (e2e)', () => {
     expect(reg.status).toBe(201);
     const tokens = reg.body as TokensResponse;
     expect(tokens.accessToken).toBeDefined();
-    expect(tokens.refreshToken).toBeDefined();
+    expect(tokens).not.toHaveProperty('refreshToken');
+    expect(refreshCookie(reg)).not.toBe('');
 
     const meRes = await me(tokens.accessToken);
     expect(meRes.status).toBe(200);
@@ -131,7 +140,11 @@ describe('Auth e isolamento de tenant (e2e)', () => {
 
   it('login com senha errada retorna 401', async () => {
     const email = emailFor('owner-b');
-    await register('Owner B', email, `Família B ${suffix}`);
+    const reg = await register('Owner B', email, `Família B ${suffix}`);
+    // Registra a família para o afterAll apagar antes de qualquer expect: sem
+    // isso cada execução deixava uma família "owner-b" no banco de teste.
+    const meRes = await me((reg.body as TokensResponse).accessToken);
+    createdFamilies.push((meRes.body as MeResponse).familyId);
     const res = await request(app.getHttpServer())
       .post('/api/v1/auth/login')
       .send({ email, password: 'senha-errada-xyz' });
@@ -155,22 +168,23 @@ describe('Auth e isolamento de tenant (e2e)', () => {
 
     const refresh = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: loginTokens.refreshToken });
+      .set('Cookie', refreshCookie(login));
     expect(refresh.status).toBe(200);
     const rotated = refresh.body as TokensResponse;
     expect(rotated.accessToken).toBeDefined();
-    expect(rotated.refreshToken).not.toBe(loginTokens.refreshToken);
+    expect(refreshCookie(refresh)).not.toBe(refreshCookie(login));
 
     const reuse = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: loginTokens.refreshToken });
+      .set('Cookie', refreshCookie(login));
     expect(reuse.status).toBe(401);
 
     const rotatedReuse = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: rotated.refreshToken });
+      .set('Cookie', refreshCookie(refresh));
     expect(rotatedReuse.status).toBe(200);
-    expect(firstTokens.refreshToken).toBeDefined();
+    expect(refreshCookie(reg)).not.toBe('');
+    expect(firstTokens.accessToken).toBeDefined();
   });
 
   it('um tenant não enxerga nem acessa contas de outro tenant', async () => {
@@ -531,7 +545,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
         amount: 50,
         type: 'EXPENSE',
         status: 'CONFIRMED',
-        date: '2026-08-01T00:00:00.000Z',
+        date: '2026-08-01',
       });
     expect(createExpense.status).toBe(201);
     const expenseId = (createExpense.body as { id: string }).id;
@@ -887,7 +901,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 1000,
       type: 'INCOME',
       status: 'CONFIRMED',
-      date: '2026-08-10T00:00:00.000Z',
+      date: '2026-08-10',
     });
     await createTx({
       accountId,
@@ -895,7 +909,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 300,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-15T00:00:00.000Z',
+      date: '2026-08-15',
     });
     await createTx({
       accountId,
@@ -904,7 +918,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 100,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-07-05T00:00:00.000Z',
+      date: '2026-07-05',
     });
     await createTx({
       accountId,
@@ -912,12 +926,12 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 500,
       type: 'INCOME',
       status: 'PENDING',
-      date: '2026-08-20T00:00:00.000Z',
+      date: '2026-08-20',
     });
 
     const cashflow = await request(app.getHttpServer())
       .get('/api/v1/reports/cashflow')
-      .query({ from: '2026-08-01T00:00:00.000Z', to: '2026-08-31T23:59:59.000Z' })
+      .query({ from: '2026-08-01', to: '2026-08-31' })
       .set('Authorization', `Bearer ${tokens.accessToken}`);
     expect(cashflow.status).toBe(200);
     const cashflowBody = cashflow.body as {
@@ -941,7 +955,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 100,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-01T00:00:00.000Z',
+      date: '2026-08-01',
     });
     await createTx({
       accountId,
@@ -950,7 +964,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 50,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-02T00:00:00.000Z',
+      date: '2026-08-02',
     });
     await createTx({
       accountId,
@@ -958,12 +972,12 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 25,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-03T00:00:00.000Z',
+      date: '2026-08-03',
     });
 
     const byCategory = await request(app.getHttpServer())
       .get('/api/v1/reports/expenses-by-category')
-      .query({ from: '2026-08-01T00:00:00.000Z', to: '2026-08-31T23:59:59.000Z' })
+      .query({ from: '2026-08-01', to: '2026-08-31' })
       .set('Authorization', `Bearer ${tokens.accessToken}`);
     expect(byCategory.status).toBe(200);
     const catRows = byCategory.body as {
@@ -986,7 +1000,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 80,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-04T00:00:00.000Z',
+      date: '2026-08-04',
     });
     await createTx({
       accountId,
@@ -994,12 +1008,12 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 20,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-05T00:00:00.000Z',
+      date: '2026-08-05',
     });
 
     const byEnvelope = await request(app.getHttpServer())
       .get('/api/v1/reports/expenses-by-envelope')
-      .query({ from: '2026-08-01T00:00:00.000Z', to: '2026-08-31T23:59:59.000Z' })
+      .query({ from: '2026-08-01', to: '2026-08-31' })
       .set('Authorization', `Bearer ${tokens.accessToken}`);
     expect(byEnvelope.status).toBe(200);
     const envRows = byEnvelope.body as {
@@ -1039,7 +1053,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 400,
       type: 'INCOME',
       status: 'CONFIRMED',
-      date: '2026-07-15T00:00:00.000Z',
+      date: '2026-07-15',
     });
     await createTx({
       accountId,
@@ -1047,7 +1061,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 300,
       type: 'INCOME',
       status: 'CONFIRMED',
-      date: '2026-08-10T00:00:00.000Z',
+      date: '2026-08-10',
     });
     await createTx({
       accountId,
@@ -1055,12 +1069,12 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 100,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-15T00:00:00.000Z',
+      date: '2026-08-15',
     });
 
     const stmt = await request(app.getHttpServer())
       .get(`/api/v1/reports/account-statement/${accountId}`)
-      .query({ from: '2026-08-01T00:00:00.000Z', to: '2026-08-31T23:59:59.000Z' })
+      .query({ from: '2026-08-01', to: '2026-08-31' })
       .set('Authorization', `Bearer ${tokensA.accessToken}`);
     expect(stmt.status).toBe(200);
     const stmtBody = stmt.body as {
@@ -1151,7 +1165,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'INCOME',
       status: 'CONFIRMED',
       paymentMethod: 'PIX',
-      date: '2026-08-05T00:00:00.000Z',
+      date: '2026-08-05',
     });
     await createTx({
       accountId,
@@ -1160,7 +1174,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'EXPENSE',
       status: 'CONFIRMED',
       paymentMethod: 'PIX',
-      date: '2026-08-06T00:00:00.000Z',
+      date: '2026-08-06',
     });
     await createTx({
       accountId,
@@ -1169,7 +1183,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'EXPENSE',
       status: 'CONFIRMED',
       paymentMethod: 'BOLETO',
-      date: '2026-08-07T00:00:00.000Z',
+      date: '2026-08-07',
     });
     await createTx({
       accountId,
@@ -1178,7 +1192,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'EXPENSE',
       status: 'CONFIRMED',
       paymentMethod: 'CREDIT_CARD',
-      date: '2026-08-08T00:00:00.000Z',
+      date: '2026-08-08',
     });
     await createTx({
       accountId,
@@ -1186,7 +1200,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       amount: 50,
       type: 'EXPENSE',
       status: 'CONFIRMED',
-      date: '2026-08-09T00:00:00.000Z',
+      date: '2026-08-09',
     });
     await createTx({
       accountId,
@@ -1195,7 +1209,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'EXPENSE',
       status: 'PENDING',
       paymentMethod: 'PIX',
-      date: '2026-08-10T00:00:00.000Z',
+      date: '2026-08-10',
     });
     await createTx({
       accountId,
@@ -1204,7 +1218,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
       type: 'EXPENSE',
       status: 'CONFIRMED',
       paymentMethod: 'BOLETO',
-      date: '2026-07-20T00:00:00.000Z',
+      date: '2026-07-20',
     });
 
     const invalid = await createTx({
@@ -1218,7 +1232,7 @@ describe('Auth e isolamento de tenant (e2e)', () => {
 
     const rows = await request(app.getHttpServer())
       .get('/api/v1/reports/payment-methods')
-      .query({ from: '2026-08-01T00:00:00.000Z', to: '2026-08-31T23:59:59.000Z' })
+      .query({ from: '2026-08-01', to: '2026-08-31' })
       .set('Authorization', `Bearer ${tokens.accessToken}`);
     expect(rows.status).toBe(200);
     const body = rows.body as {

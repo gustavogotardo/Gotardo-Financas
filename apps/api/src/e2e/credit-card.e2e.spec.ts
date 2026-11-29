@@ -12,6 +12,7 @@ import { CategoriesModule } from '../categories/categories.module';
 import { TransactionsModule } from '../transactions/transactions.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
+import { expectBalancesConsistent } from './helpers/balance-invariant';
 
 process.env.DATABASE_URL =
   'postgresql://gotardo_test:gotardo_test@localhost:5433/gotardo_test?schema=public';
@@ -19,7 +20,7 @@ process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
 process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 
-type TokensResponse = { accessToken: string; refreshToken: string };
+type TokensResponse = { accessToken: string };
 type MeResponse = { id: string; email: string; role: string; familyId: string };
 
 describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
@@ -107,6 +108,7 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
   });
 
   afterAll(async () => {
+    await expectBalancesConsistent(prisma, createdFamilies);
     await prisma.$transaction([
       prisma.transaction.deleteMany({ where: { familyId: { in: createdFamilies } } }),
       prisma.category.deleteMany({ where: { familyId: { in: createdFamilies } } }),
@@ -166,7 +168,7 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
       description: 'Fechamento (inclusive)',
       amount: 50,
       type: 'EXPENSE',
-      date: '2026-08-10T23:00:00.000Z',
+      date: '2026-08-10',
     });
     // Fora da janela (depois do fechamento): próxima fatura.
     const after = await createTransaction(token, {
@@ -174,7 +176,7 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
       description: 'Depois do fechamento',
       amount: 30,
       type: 'EXPENSE',
-      date: '2026-08-11T00:00:00.000Z',
+      date: '2026-08-11',
     });
     // Estorno (INCOME) dentro da janela reduz o total.
     const refund = await createTransaction(token, {
@@ -227,6 +229,56 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
     expect(body.closingDate.slice(0, 10)).toBe('2026-12-28');
     expect(body.dueDate.slice(0, 10)).toBe('2027-01-05');
   });
+
+  // Vencimento: o primeiro dueDay depois do fechamento (regra dos cartões
+  // brasileiros). A janela de compras não depende do vencimento.
+  it.each([
+    { kind: 'mesmo mês', billingDay: 3, dueDay: 10, closing: '2026-08-03', due: '2026-08-10' },
+    { kind: 'mês seguinte', billingDay: 25, dueDay: 5, closing: '2026-08-25', due: '2026-09-05' },
+    { kind: 'dias iguais', billingDay: 10, dueDay: 10, closing: '2026-08-10', due: '2026-09-10' },
+  ])(
+    'vencimento no $kind: fecha dia $billingDay e vence dia $dueDay',
+    async ({ billingDay, dueDay, closing, due }) => {
+      const { token } = await setupFamily(`cc-due-${billingDay}-${dueDay}`);
+      const account = await createCreditCard(token, { billingDay, dueDay });
+      const accountId = (account.body as { id: string }).id;
+      // Uma compra no dia seguinte ao fechamento anterior entra; uma no dia
+      // seguinte a este fechamento fica para a próxima fatura.
+      const previousClosing = new Date(`${closing}T00:00:00.000Z`);
+      previousClosing.setUTCMonth(previousClosing.getUTCMonth() - 1);
+      previousClosing.setUTCDate(billingDay + 1);
+      const nextDay = new Date(`${closing}T00:00:00.000Z`);
+      nextDay.setUTCDate(billingDay + 1);
+      for (const [description, date] of [
+        ['Primeiro dia da janela', previousClosing],
+        ['Depois do fechamento', nextDay],
+      ] as const) {
+        const created = await createTransaction(token, {
+          accountId,
+          description,
+          amount: 10,
+          type: 'EXPENSE',
+          date: new Date(date.getTime() + 12 * 3600_000).toISOString(),
+        });
+        expect(created.status).toBe(201);
+      }
+
+      const invoice = await request(app.getHttpServer())
+        .get(`/api/v1/accounts/${accountId}/invoice`)
+        .query({ period: '2026-08' })
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(invoice.status).toBe(200);
+      const body = invoice.body as {
+        closingDate: string;
+        dueDate: string;
+        transactions: Array<{ description: string }>;
+      };
+      expect(body.closingDate.slice(0, 10)).toBe(closing);
+      expect(body.dueDate.slice(0, 10)).toBe(due);
+      expect(body.transactions.map((tx) => tx.description)).toEqual(['Primeiro dia da janela']);
+    },
+  );
 
   it('404 para fatura de conta que não é cartão; 400 quando sem billingDay/dueDay configurado', async () => {
     const { token } = await setupFamily('cc-not-card');

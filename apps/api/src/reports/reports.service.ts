@@ -4,6 +4,7 @@ import {
   GoalStatus,
   PaymentMethod,
   Prisma,
+  TransactionSource,
   TransactionStatus,
   TransactionType,
 } from '@gotardo/db';
@@ -11,7 +12,14 @@ import { PrismaService } from '../prisma/prisma.module';
 import { MlClient } from '../ml/ml.client';
 import { DebtsService } from '../debts/debts.service';
 import { GoalsService } from '../goals/goals.service';
-import { addMonthsUtc } from '../common/date-utils';
+import { dayRange } from '../common/calendar-date';
+import {
+  monthKey,
+  projectMonths,
+  resolveScenario,
+  type ProjectionMonth,
+  type ProjectionScenario,
+} from './projection';
 import type { AuthUser } from '../common/auth-user';
 import type { ProjectionQueryDto } from './dto/projection-query.dto';
 
@@ -114,15 +122,7 @@ export type HealthIndicatorsResponse = {
   debtToIncomeRatio: HealthIndicator;
 };
 
-export type ProjectionScenario = 'CONSERVATIVE' | 'BASE' | 'OPTIMISTIC' | 'CUSTOM';
-
-export type ProjectionMonth = {
-  month: string;
-  income: string;
-  expense: string;
-  savingsCapacity: string;
-  balance: string;
-};
+export type { ProjectionMonth, ProjectionScenario } from './projection';
 
 export type ProjectionResponse = {
   scenario: ProjectionScenario;
@@ -130,12 +130,6 @@ export type ProjectionResponse = {
   goalMonthlyContribution: string;
   debtInstallmentTotal: string;
   months: ProjectionMonth[];
-};
-
-type ScenarioParams = {
-  incomeMultiplier: Prisma.Decimal;
-  expenseMultiplier: Prisma.Decimal;
-  inflationDelta: Prisma.Decimal;
 };
 
 const CONFIRMED = TransactionStatus.CONFIRMED;
@@ -152,6 +146,19 @@ const TREND_EPSILON = 0.5;
 const ACTIVE_ACCOUNT_WHERE: Prisma.AccountWhereInput = { isArchived: false, deletedAt: null };
 const ACTIVE_ACCOUNT_SQL = Prisma.sql`a."isArchived" = false AND a."deletedAt" IS NULL`;
 
+/**
+ * Saldo inicial e ajuste de saldo (source ADJUSTMENT) mudam o saldo da conta, mas
+ * não são receita nem despesa: ficam fora do fluxo de caixa, das categorias, dos
+ * envelopes, das formas de pagamento, das anomalias, dos indicadores de saúde e da
+ * projeção. O saldo das contas (que os inclui) continua valendo onde é usado, e o
+ * extrato por conta (`accountStatement`) os mantém para fechar com o saldo.
+ * As duas formas (Prisma e SQL) precisam ficar em sync.
+ */
+const REPORTABLE_WHERE: Prisma.TransactionWhereInput = {
+  source: { not: TransactionSource.ADJUSTMENT },
+};
+const REPORTABLE_SQL = Prisma.sql`t.source <> 'ADJUSTMENT'`;
+
 @Injectable()
 export class ReportsService {
   constructor(
@@ -161,7 +168,8 @@ export class ReportsService {
     private readonly goals: GoalsService,
   ) {}
 
-  async cashflow(user: AuthUser, from?: Date, to?: Date): Promise<CashflowResponse> {
+  async cashflow(user: AuthUser, from?: string, to?: string): Promise<CashflowResponse> {
+    const range = dayRange(from, to);
     const rows = await this.prisma.$queryRaw<CashflowRow[]>(
       Prisma.sql`
         SELECT to_char(date_trunc('month', t.date), 'YYYY-MM') AS month,
@@ -172,9 +180,10 @@ export class ReportsService {
         WHERE t."familyId" = ${user.familyId}
           AND t."deletedAt" IS NULL
           AND t.status = 'CONFIRMED'
+          AND ${REPORTABLE_SQL}
           AND ${ACTIVE_ACCOUNT_SQL}
-          ${from ? Prisma.sql`AND t.date >= ${from}` : Prisma.empty}
-          ${to ? Prisma.sql`AND t.date <= ${to}` : Prisma.empty}
+          ${range.gte ? Prisma.sql`AND t.date >= ${range.gte}` : Prisma.empty}
+          ${range.lt ? Prisma.sql`AND t.date < ${range.lt}` : Prisma.empty}
         GROUP BY month
         ORDER BY month
       `,
@@ -188,8 +197,8 @@ export class ReportsService {
     const income = rows.reduce((acc, row) => acc.plus(row.income), new Prisma.Decimal(0));
     const expense = rows.reduce((acc, row) => acc.plus(row.expense), new Prisma.Decimal(0));
     return {
-      from: from ? from.toISOString() : null,
-      to: to ? to.toISOString() : null,
+      from: from ?? null,
+      to: to ?? null,
       income: income.toString(),
       expense: expense.toString(),
       net: income.minus(expense).toString(),
@@ -197,7 +206,11 @@ export class ReportsService {
     };
   }
 
-  async expensesByCategory(user: AuthUser, from?: Date, to?: Date): Promise<CategoryExpenseRow[]> {
+  async expensesByCategory(
+    user: AuthUser,
+    from?: string,
+    to?: string,
+  ): Promise<CategoryExpenseRow[]> {
     const groups = await this.prisma.transaction.groupBy({
       by: ['categoryId'],
       where: this.expenseWhere(user, from, to),
@@ -222,7 +235,11 @@ export class ReportsService {
       .sort((a, b) => Number(b.total) - Number(a.total));
   }
 
-  async expensesByEnvelope(user: AuthUser, from?: Date, to?: Date): Promise<EnvelopeExpenseRow[]> {
+  async expensesByEnvelope(
+    user: AuthUser,
+    from?: string,
+    to?: string,
+  ): Promise<EnvelopeExpenseRow[]> {
     const groups = await this.prisma.transaction.groupBy({
       by: ['envelopeId'],
       where: this.expenseWhere(user, from, to),
@@ -247,7 +264,8 @@ export class ReportsService {
       .sort((a, b) => Number(b.total) - Number(a.total));
   }
 
-  async paymentMethods(user: AuthUser, from?: Date, to?: Date): Promise<PaymentMethodRow[]> {
+  async paymentMethods(user: AuthUser, from?: string, to?: string): Promise<PaymentMethodRow[]> {
+    const range = dayRange(from, to);
     const rows = await this.prisma.$queryRaw<
       Array<{ method: string; income: Prisma.Decimal; expense: Prisma.Decimal; count: number }>
     >(
@@ -256,12 +274,13 @@ export class ReportsService {
                COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amount ELSE 0 END), 0) AS income,
                COALESCE(SUM(CASE WHEN type = 'EXPENSE' THEN amount ELSE 0 END), 0) AS expense,
                COUNT(*)::int AS count
-        FROM "Transaction"
+        FROM "Transaction" t
         WHERE "familyId" = ${user.familyId}
           AND "deletedAt" IS NULL
           AND status = 'CONFIRMED'
-          ${from ? Prisma.sql`AND date >= ${from}` : Prisma.empty}
-          ${to ? Prisma.sql`AND date <= ${to}` : Prisma.empty}
+          AND ${REPORTABLE_SQL}
+          ${range.gte ? Prisma.sql`AND date >= ${range.gte}` : Prisma.empty}
+          ${range.lt ? Prisma.sql`AND date < ${range.lt}` : Prisma.empty}
         GROUP BY "paymentMethod"
         ORDER BY expense DESC, income DESC
       `,
@@ -281,8 +300,8 @@ export class ReportsService {
   async accountStatement(
     user: AuthUser,
     accountId: string,
-    from?: Date,
-    to?: Date,
+    from?: string,
+    to?: string,
   ): Promise<AccountStatement> {
     const account = await this.prisma.account.findFirst({
       where: { id: accountId, familyId: user.familyId },
@@ -331,7 +350,7 @@ export class ReportsService {
           where: {
             ...baseWhere,
             type: TransactionType.INCOME,
-            date: { lt: from },
+            date: { lt: dayRange(from).gte },
           },
           _sum: { amount: true },
         }),
@@ -339,7 +358,7 @@ export class ReportsService {
           where: {
             ...baseWhere,
             type: TransactionType.EXPENSE,
-            date: { lt: from },
+            date: { lt: dayRange(from).gte },
           },
           _sum: { amount: true },
         }),
@@ -352,8 +371,8 @@ export class ReportsService {
     const expenseValue = expense._sum.amount ?? new Prisma.Decimal(0);
     return {
       account,
-      from: from ? from.toISOString() : null,
-      to: to ? to.toISOString() : null,
+      from: from ?? null,
+      to: to ?? null,
       openingBalance: openingBalance.toString(),
       closingBalance: openingBalance.plus(incomeValue).minus(expenseValue).toString(),
       income: incomeValue.toString(),
@@ -370,12 +389,13 @@ export class ReportsService {
     };
   }
 
-  async anomalies(user: AuthUser, from?: Date, to?: Date): Promise<AnomalyRow[]> {
+  async anomalies(user: AuthUser, from?: string, to?: string): Promise<AnomalyRow[]> {
     const transactions = await this.prisma.transaction.findMany({
       where: {
         familyId: user.familyId,
         deletedAt: null,
         status: CONFIRMED,
+        ...REPORTABLE_WHERE,
         ...this.dateFilter(from, to),
       },
       orderBy: { date: 'asc' },
@@ -442,6 +462,7 @@ export class ReportsService {
           WHERE t."familyId" = ${user.familyId}
             AND t."deletedAt" IS NULL
             AND t.status = 'CONFIRMED'
+            AND ${REPORTABLE_SQL}
             AND t.date >= ${windowStart}
             AND t.date < ${windowEnd}
             AND ${ACTIVE_ACCOUNT_SQL}
@@ -512,12 +533,13 @@ export class ReportsService {
       familyId: user.familyId,
       deletedAt: null,
       status: CONFIRMED,
+      ...REPORTABLE_WHERE,
       type: TransactionType.EXPENSE,
       date: { gte: currentMonthStart, lt: currentMonthEnd },
     };
 
-    const [essentialExpenseAgg, fixedExpenseAgg, incomeSourceGroups, debtsList] =
-      await Promise.all([
+    const [essentialExpenseAgg, fixedExpenseAgg, incomeSourceGroups, debtsList] = await Promise.all(
+      [
         // Gasto Essencial/Total (§27.1): soma das despesas do mês corrente cuja
         // categoria está marcada como essencial. Transações sem categoria, ou com
         // categoria não-essencial, não entram nessa soma (mas entram no total).
@@ -540,6 +562,7 @@ export class ReportsService {
             familyId: user.familyId,
             deletedAt: null,
             status: CONFIRMED,
+            ...REPORTABLE_WHERE,
             type: TransactionType.INCOME,
             incomeSourceId: { not: null },
             date: { gte: currentMonthStart, lt: currentMonthEnd },
@@ -550,11 +573,12 @@ export class ReportsService {
         // recalcular o saldo devedor aqui — mantém uma única fonte de verdade
         // para "quanto ainda falta pagar" de cada dívida.
         this.debts.list(user),
-      ]);
+      ],
+    );
 
     const byMonth = new Map(rows.map((row) => [row.month, row]));
-    const currentRow = byMonth.get(this.monthKey(currentMonthStart));
-    const previousRow = byMonth.get(this.monthKey(previousMonthStart));
+    const currentRow = byMonth.get(monthKey(currentMonthStart));
+    const previousRow = byMonth.get(monthKey(previousMonthStart));
 
     const currentIncome = currentRow?.income ?? new Prisma.Decimal(0);
     const currentExpense = currentRow?.expense ?? new Prisma.Decimal(0);
@@ -594,11 +618,7 @@ export class ReportsService {
     const incomeGrowthRate = new Prisma.Decimal(query.incomeGrowthRate ?? 0);
     const baseMonthlyInflation = new Prisma.Decimal(query.baseMonthlyInflation ?? 0);
 
-    const { incomeMultiplier, expenseMultiplier, inflationDelta } = this.resolveScenario(
-      scenario,
-      query,
-    );
-    const monthlyInflation = baseMonthlyInflation.plus(inflationDelta);
+    const scenarioParams = resolveScenario(scenario, query);
 
     const [{ avgIncome, avgExpense, totalBalance, windowEnd }, goalsList, debtsList] =
       await Promise.all([
@@ -622,41 +642,21 @@ export class ReportsService {
         new Prisma.Decimal(0),
       );
 
-    // Deriva os meses projetados de `windowEnd` (já calculado por
-    // trailingThreeMonthAverages) em vez de um novo `new Date()` — evitando
-    // reintroduzir a mesma corrida de "agora" na virada de mês que a extração
-    // desse helper eliminou para healthIndicators(). `windowEnd` já é o
-    // início do mês seguinte ao corrente (dia 1), então addMonthsUtc(windowEnd,
-    // m - 1) dá o mês `m` a partir de hoje.
-    const growthFactorBase = new Prisma.Decimal(1).plus(incomeGrowthRate);
-    const inflationFactorBase = new Prisma.Decimal(1).plus(monthlyInflation);
-
-    let balance = totalBalance;
-    const monthsOut: ProjectionMonth[] = [];
-    for (let m = 1; m <= months; m++) {
-      const income = avgIncome.times(incomeMultiplier).times(growthFactorBase.pow(m));
-      const expense = avgExpense.times(expenseMultiplier).times(inflationFactorBase.pow(m));
-      const savingsCapacity = income.minus(expense);
-      // Simplificação conhecida e deliberada (§9, escopo deste primeiro corte
-      // do motor): `goalMonthlyContribution` e `debtInstallmentTotal` são
-      // aplicados como constantes fixas em todos os meses projetados, mesmo
-      // que na prática um objetivo possa ser concluído ou uma dívida quitada
-      // no meio da janela, liberando esse valor pros meses seguintes.
-      balance = balance
-        .minus(goalMonthlyContribution)
-        .minus(debtInstallmentTotal)
-        .plus(income)
-        .minus(expense);
-
-      const monthDate = addMonthsUtc(windowEnd, m - 1);
-      monthsOut.push({
-        month: this.monthKey(monthDate),
-        income: income.toFixed(2),
-        expense: expense.toFixed(2),
-        savingsCapacity: savingsCapacity.toFixed(2),
-        balance: balance.toFixed(2),
-      });
-    }
+    // Os meses projetados saem de `windowEnd` (já calculado por
+    // trailingThreeMonthAverages) em vez de um novo `new Date()`, evitando a
+    // corrida de "agora" na virada de mês.
+    const monthsOut = projectMonths({
+      months,
+      avgIncome,
+      avgExpense,
+      startingBalance: totalBalance,
+      windowEnd,
+      scenario: scenarioParams,
+      incomeGrowthRate,
+      baseMonthlyInflation,
+      goalMonthlyContribution,
+      debtInstallmentTotal,
+    });
 
     return {
       scenario,
@@ -665,41 +665,6 @@ export class ReportsService {
       debtInstallmentTotal: debtInstallmentTotal.toFixed(2),
       months: monthsOut,
     };
-  }
-
-  /** §9.2 tabela de cenários — CUSTOM usa os overrides da query (default 1/1/0). */
-  private resolveScenario(scenario: ProjectionScenario, query: ProjectionQueryDto): ScenarioParams {
-    switch (scenario) {
-      case 'CONSERVATIVE':
-        return {
-          incomeMultiplier: new Prisma.Decimal(0.95),
-          expenseMultiplier: new Prisma.Decimal(1.05),
-          inflationDelta: new Prisma.Decimal(0.0008),
-        };
-      case 'OPTIMISTIC':
-        return {
-          incomeMultiplier: new Prisma.Decimal(1.05),
-          expenseMultiplier: new Prisma.Decimal(0.95),
-          inflationDelta: new Prisma.Decimal(-0.0004),
-        };
-      case 'CUSTOM':
-        return {
-          incomeMultiplier: new Prisma.Decimal(query.incomeMultiplier ?? 1),
-          expenseMultiplier: new Prisma.Decimal(query.expenseMultiplier ?? 1),
-          inflationDelta: new Prisma.Decimal(query.inflationDelta ?? 0),
-        };
-      case 'BASE':
-      default:
-        return {
-          incomeMultiplier: new Prisma.Decimal(1),
-          expenseMultiplier: new Prisma.Decimal(1),
-          inflationDelta: new Prisma.Decimal(0),
-        };
-    }
-  }
-
-  private monthKey(date: Date): string {
-    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
   }
 
   private buildSavingsRate(
@@ -840,21 +805,20 @@ export class ReportsService {
     return 'warning';
   }
 
-  private expenseWhere(user: AuthUser, from?: Date, to?: Date): Prisma.TransactionWhereInput {
+  private expenseWhere(user: AuthUser, from?: string, to?: string): Prisma.TransactionWhereInput {
     return {
       familyId: user.familyId,
       deletedAt: null,
       type: TransactionType.EXPENSE,
       status: CONFIRMED,
+      ...REPORTABLE_WHERE,
       ...this.dateFilter(from, to),
     };
   }
 
-  private dateFilter(from?: Date, to?: Date): Prisma.TransactionWhereInput {
-    const date: Prisma.DateTimeFilter = {
-      ...(from ? { gte: from } : {}),
-      ...(to ? { lte: to } : {}),
-    };
+  /** Período por dias inteiros (`from` e `to` inclusivos), ver `dayRange`. */
+  private dateFilter(from?: string, to?: string): Prisma.TransactionWhereInput {
+    const date = dayRange(from, to);
     return Object.keys(date).length > 0 ? { date } : {};
   }
 }

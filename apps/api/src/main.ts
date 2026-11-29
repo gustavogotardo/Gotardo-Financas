@@ -1,7 +1,9 @@
 import { NestFactory } from '@nestjs/core';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { RequestHandler } from 'express';
 import { AppModule } from './app.module';
+import { configureHttpApp } from './common/http-app';
 
 const PORT = Number(process.env.PORT ?? 3000);
 
@@ -19,17 +21,10 @@ const requestLogger: RequestHandler = (req, res, next) => {
 };
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureHttpApp(app);
   app.enableShutdownHooks();
-  app.setGlobalPrefix('api/v1');
   app.use(requestLogger);
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      transform: true,
-      forbidNonWhitelisted: true,
-    }),
-  );
 
   await app.listen(PORT);
   Logger.log(`Gotardo API ouvindo em http://localhost:${PORT}/api/v1`, 'Bootstrap');
