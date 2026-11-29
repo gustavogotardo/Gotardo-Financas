@@ -29,7 +29,7 @@ const RULES: Array<[string, string]> = [
   ['aluguel', 'Moradia'],
 ];
 
-type TokensResponse = { accessToken: string; refreshToken: string };
+type TokensResponse = { accessToken: string };
 
 describe('Sugestão de categoria via ML (e2e)', () => {
   let app: INestApplication;

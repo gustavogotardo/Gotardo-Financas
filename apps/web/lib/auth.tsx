@@ -107,16 +107,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const current = getTokens();
-    if (current?.refreshToken) {
-      try {
-        await apiFetch<void>('/api/v1/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ refreshToken: current.refreshToken }),
-        });
-      } catch {
-        // ignora falha no logout
-      }
+    try {
+      // Revoga o refresh token do cookie e apaga o cookie.
+      await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }, false);
+    } catch {
+      // ignora falha no logout
     }
     applyTokens(null);
     await clearApiCache();

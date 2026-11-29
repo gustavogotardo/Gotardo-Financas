@@ -19,7 +19,7 @@ process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
 process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 
-type TokensResponse = { accessToken: string; refreshToken: string };
+type TokensResponse = { accessToken: string };
 type MeResponse = { id: string; email: string; role: string; familyId: string };
 
 describe('Transações: atribuição de membro (e2e)', () => {

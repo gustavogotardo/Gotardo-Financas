@@ -1,6 +1,11 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? '';
 
-export type AuthTokens = { accessToken: string; refreshToken: string };
+/**
+ * Sessão no navegador: só o access token (vida curta), dividido entre as abas
+ * pelo localStorage. O refresh token fica no cookie httpOnly `gotardo_refresh`,
+ * que o JavaScript não lê; por isso a API tem de estar na mesma origem da web.
+ */
+export type AuthTokens = { accessToken: string; expiresIn?: number };
 
 export type MeResponse = {
   id: string;
@@ -419,7 +424,16 @@ export function getTokens(): AuthTokens | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(TOKENS_KEY);
-    return raw ? (JSON.parse(raw) as AuthTokens) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthTokens & { refreshToken?: unknown };
+    // Transição para o cookie (revisão #11): uma sessão antiga ainda tem o
+    // refresh token no localStorage. Ela é descartada e o usuário entra de novo
+    // uma vez; refresh pelo corpo não é mais aceito pela API.
+    if ('refreshToken' in parsed || typeof parsed.accessToken !== 'string') {
+      window.localStorage.removeItem(TOKENS_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -465,12 +479,13 @@ function releaseRefreshLock(): void {
   }
 }
 
+/** A aba que perdeu a corrida espera a vencedora gravar um access token novo. */
 function waitForRotatedTokens(previous: AuthTokens): Promise<AuthTokens> {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const check = () => {
       const tokens = getTokens();
-      if (tokens && tokens.refreshToken !== previous.refreshToken) {
+      if (tokens && tokens.accessToken !== previous.accessToken) {
         resolve(tokens);
       } else if (Date.now() - started > REFRESH_LOCK_TTL_MS) {
         reject(new ApiError(401, 'Sessão expirada. Faça login novamente.'));
@@ -487,21 +502,23 @@ async function refreshTokens(): Promise<AuthTokens> {
 
   refreshPromise = (async () => {
     const current = getTokens();
-    if (!current?.refreshToken) {
+    if (!current) {
       throw new ApiError(401, 'Sessão expirada. Faça login novamente.');
     }
     if (!tryAcquireRefreshLock()) {
       return waitForRotatedTokens(current);
     }
     try {
+      // O refresh token vai sozinho no cookie (mesma origem, Path=/api/v1/auth).
       const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken: current.refreshToken }),
+        credentials: 'same-origin',
       });
       if (!res.ok) {
+        // Outra aba pode ter renovado nesse meio-tempo (a API dá 401 ao cookie
+        // já trocado): vale o access token novo que ela gravou.
         const tokens = getTokens();
-        if (tokens && tokens.refreshToken !== current.refreshToken) {
+        if (tokens && tokens.accessToken !== current.accessToken) {
           return tokens;
         }
         setTokens(null);
@@ -538,7 +555,7 @@ async function apiRequest(
 
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
 
-  if (res.status === 401 && allowRetry && tokens?.refreshToken) {
+  if (res.status === 401 && allowRetry && tokens?.accessToken) {
     await refreshTokens();
     return apiRequest(path, init, false);
   }
@@ -603,7 +620,7 @@ export async function apiUpload<T>(
 
   const res = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body: formData });
 
-  if (res.status === 401 && allowRetry && tokens?.refreshToken) {
+  if (res.status === 401 && allowRetry && tokens?.accessToken) {
     await refreshTokens();
     return apiUpload<T>(path, formData, false);
   }

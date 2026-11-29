@@ -22,7 +22,13 @@ process.env.JWT_ACCESS_SECRET = 'e2e-jwt-secret';
 process.env.JWT_ACCESS_TTL = '15m';
 process.env.JWT_REFRESH_TTL = '30d';
 
-type TokensResponse = { accessToken: string; refreshToken: string; expiresIn: number };
+type TokensResponse = { accessToken: string; expiresIn: number };
+
+/** `gotardo_refresh=<valor>` do Set-Cookie (o refresh token só vai no cookie). */
+const refreshCookie = (res: request.Response): string =>
+  ((res.headers['set-cookie'] as unknown as string[] | undefined) ?? [])
+    .find((c) => c.startsWith('gotardo_refresh='))
+    ?.split(';')[0] ?? '';
 type MeResponse = {
   id: string;
   email: string;
@@ -118,7 +124,8 @@ describe('Auth e isolamento de tenant (e2e)', () => {
     expect(reg.status).toBe(201);
     const tokens = reg.body as TokensResponse;
     expect(tokens.accessToken).toBeDefined();
-    expect(tokens.refreshToken).toBeDefined();
+    expect(tokens).not.toHaveProperty('refreshToken');
+    expect(refreshCookie(reg)).not.toBe('');
 
     const meRes = await me(tokens.accessToken);
     expect(meRes.status).toBe(200);
@@ -159,22 +166,23 @@ describe('Auth e isolamento de tenant (e2e)', () => {
 
     const refresh = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: loginTokens.refreshToken });
+      .set('Cookie', refreshCookie(login));
     expect(refresh.status).toBe(200);
     const rotated = refresh.body as TokensResponse;
     expect(rotated.accessToken).toBeDefined();
-    expect(rotated.refreshToken).not.toBe(loginTokens.refreshToken);
+    expect(refreshCookie(refresh)).not.toBe(refreshCookie(login));
 
     const reuse = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: loginTokens.refreshToken });
+      .set('Cookie', refreshCookie(login));
     expect(reuse.status).toBe(401);
 
     const rotatedReuse = await request(app.getHttpServer())
       .post('/api/v1/auth/refresh')
-      .send({ refreshToken: rotated.refreshToken });
+      .set('Cookie', refreshCookie(refresh));
     expect(rotatedReuse.status).toBe(200);
-    expect(firstTokens.refreshToken).toBeDefined();
+    expect(refreshCookie(reg)).not.toBe('');
+    expect(firstTokens.accessToken).toBeDefined();
   });
 
   it('um tenant não enxerga nem acessa contas de outro tenant', async () => {

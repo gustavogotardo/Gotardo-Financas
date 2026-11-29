@@ -135,7 +135,7 @@ async function buildXlsxSample(): Promise<Buffer> {
   return (await workbook.xlsx.writeBuffer()) as unknown as Buffer;
 }
 
-type TokensResponse = { accessToken: string; refreshToken: string };
+type TokensResponse = { accessToken: string };
 type MeResponse = { id: string; email: string; role: string; familyId: string };
 
 describe('Importação de extratos (e2e)', () => {
