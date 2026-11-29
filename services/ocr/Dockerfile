@@ -19,8 +19,9 @@ RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid app --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
-COPY --link --from=build --chown=1000:1000 /app/.venv /app/.venv
-COPY --link --chown=1000:1000 app/ app/
+# Código e venv do root, só leitura para o usuário 1000.
+COPY --link --from=build /app/.venv /app/.venv
+COPY --link app/ app/
 ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 1000:1000
 

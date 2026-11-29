@@ -40,9 +40,11 @@ FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d
 RUN apk add --no-cache openssl
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --link --from=build --chown=1000:1000 /out/package.json ./package.json
-COPY --link --from=build --chown=1000:1000 /out/dist ./dist
-COPY --link --from=build --chown=1000:1000 /out/node_modules ./node_modules
+# Código do root, só leitura para o node. A API só grava em /tmp (armazenamento
+# local sem MinIO, que em produção não é usado).
+COPY --link --from=build /out/package.json ./package.json
+COPY --link --from=build /out/dist ./dist
+COPY --link --from=build /out/node_modules ./node_modules
 USER node
 EXPOSE 3000
 # compose.prod.yaml: a API aplica as migrations antes de subir; o import-worker
@@ -54,9 +56,12 @@ FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0
 WORKDIR /app
 # output: 'standalone' (next.config.mjs): server.js e só os node_modules rastreados.
-COPY --link --from=build --chown=1000:1000 /repo/apps/web/.next/standalone ./
-COPY --link --from=build --chown=1000:1000 /repo/apps/web/.next/static ./apps/web/.next/static
-COPY --link --from=build --chown=1000:1000 /repo/apps/web/public ./apps/web/public
+# Código do root, só leitura para o node. O único diretório gravável é o cache
+# do Next (otimização de imagens e páginas geradas em tempo de execução).
+COPY --link --from=build /repo/apps/web/.next/standalone ./
+COPY --link --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --link --from=build /repo/apps/web/public ./apps/web/public
+RUN mkdir -p apps/web/.next/cache && chown node:node apps/web/.next/cache
 USER node
 EXPOSE 3001
 CMD ["node", "apps/web/server.js"]
