@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { apiFetch, type CreateAllocationInput, type EnvelopeRecord } from '@/lib/api';
 import { Button, Card, ErrorBox, Field, Input } from './ui';
+import { todayLocalISODate } from '@/lib/format';
 
 type Props = {
   envelope: EnvelopeRecord;
@@ -13,7 +14,7 @@ type Props = {
 export function AllocationForm({ envelope, onDone, onCancel }: Props) {
   const [form, setForm] = useState<CreateAllocationInput>({
     amount: 0,
-    date: new Date().toISOString().slice(0, 10),
+    date: todayLocalISODate(),
     note: '',
   });
   const [error, setError] = useState<string | null>(null);

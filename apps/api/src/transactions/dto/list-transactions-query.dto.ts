@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsDate, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIsoDay, IsNotBeforeDay } from '../../common/iso-day.validators';
 
 export const DEFAULT_TRANSACTIONS_LIMIT = 200;
 export const MAX_TRANSACTIONS_LIMIT = 500;
@@ -15,17 +16,16 @@ export class ListTransactionsQueryDto {
   @MaxLength(64)
   memberId?: string;
 
-  /** Início do período, inclusivo (data/hora ISO). */
+  /** Primeiro dia do período (`AAAA-MM-DD`), inclusivo. */
   @IsOptional()
-  @Type(() => Date)
-  @IsDate()
-  from?: Date;
+  @IsIsoDay()
+  from?: string;
 
-  /** Fim do período, inclusivo (data/hora ISO). */
+  /** Último dia do período (`AAAA-MM-DD`), inclusivo. */
   @IsOptional()
-  @Type(() => Date)
-  @IsDate()
-  to?: Date;
+  @IsIsoDay()
+  @IsNotBeforeDay('from')
+  to?: string;
 
   /** Valor do cabeçalho X-Next-Cursor da página anterior. */
   @IsOptional()

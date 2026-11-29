@@ -166,7 +166,7 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
       description: 'Fechamento (inclusive)',
       amount: 50,
       type: 'EXPENSE',
-      date: '2026-08-10T23:00:00.000Z',
+      date: '2026-08-10',
     });
     // Fora da janela (depois do fechamento): próxima fatura.
     const after = await createTransaction(token, {
@@ -174,7 +174,7 @@ describe('Cartões de crédito: fatura e parcelamento (e2e)', () => {
       description: 'Depois do fechamento',
       amount: 30,
       type: 'EXPENSE',
-      date: '2026-08-11T00:00:00.000Z',
+      date: '2026-08-11',
     });
     // Estorno (INCOME) dentro da janela reduz o total.
     const refund = await createTransaction(token, {

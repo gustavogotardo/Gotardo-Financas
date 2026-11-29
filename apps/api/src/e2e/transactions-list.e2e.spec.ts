@@ -117,24 +117,22 @@ describe('GET /transactions: período e paginação (e2e)', () => {
   it('from e to filtram o período, com os dois limites inclusivos, da mais recente para a mais antiga', async () => {
     const family = await setupFamily('period');
     await seed(family, [
-      { description: 'outubro', date: '2026-10-31T23:59:59.999Z' },
-      { description: 'início', date: '2026-11-01T00:00:00.000Z' },
+      { description: 'outubro', date: '2026-10-31T12:00:00.000Z' },
+      { description: 'início', date: '2026-11-01T12:00:00.000Z' },
       { description: 'meio', date: '2026-11-15T12:00:00.000Z' },
-      { description: 'fim', date: '2026-11-30T23:59:59.999Z' },
-      { description: 'dezembro', date: '2026-12-01T00:00:00.000Z' },
+      { description: 'fim', date: '2026-11-30T12:00:00.000Z' },
+      { description: 'dezembro', date: '2026-12-01T12:00:00.000Z' },
     ]);
 
-    const res = await list(family.token, {
-      from: '2026-11-01T00:00:00.000Z',
-      to: '2026-11-30T23:59:59.999Z',
-    });
+    // Dias inteiros (revisão #h): from e to são AAAA-MM-DD, os dois inclusivos.
+    const res = await list(family.token, { from: '2026-11-01', to: '2026-11-30' });
     expect(res.status).toBe(200);
     expect(descriptions(res.body)).toEqual(['fim', 'meio', 'início']);
     expect(res.headers[NEXT_CURSOR]).toBeUndefined();
 
-    const onlyFrom = await list(family.token, { from: '2026-11-30T00:00:00.000Z' });
+    const onlyFrom = await list(family.token, { from: '2026-11-30' });
     expect(descriptions(onlyFrom.body)).toEqual(['dezembro', 'fim']);
-    const onlyTo = await list(family.token, { to: '2026-11-01T00:00:00.000Z' });
+    const onlyTo = await list(family.token, { to: '2026-11-01' });
     expect(descriptions(onlyTo.body)).toEqual(['início', 'outubro']);
   });
 
@@ -214,7 +212,7 @@ describe('GET /transactions: período e paginação (e2e)', () => {
       { description: 'B3', date: '2026-11-07T12:00:00.000Z' },
     ]);
 
-    const period = { from: '2026-11-01T00:00:00.000Z', to: '2026-11-30T23:59:59.999Z' };
+    const period = { from: '2026-11-01', to: '2026-11-30' };
     expect(descriptions((await list(a.token, period)).body)).toEqual(['A1', 'A2']);
 
     const bFirstPage = await list(b.token, { limit: 1 });
@@ -236,8 +234,8 @@ describe('GET /transactions: período e paginação (e2e)', () => {
     ]);
     const query = {
       memberId: family.userId,
-      from: '2026-11-01T00:00:00.000Z',
-      to: '2026-11-30T23:59:59.999Z',
+      from: '2026-11-01',
+      to: '2026-11-30',
       limit: 1,
     };
     const first = await list(family.token, query);

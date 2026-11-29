@@ -13,6 +13,7 @@ import { MlClient } from '../ml/ml.client';
 import { DebtsService } from '../debts/debts.service';
 import { GoalsService } from '../goals/goals.service';
 import { addMonthsUtc } from '../common/date-utils';
+import { dayRange } from '../common/calendar-date';
 import type { AuthUser } from '../common/auth-user';
 import type { ProjectionQueryDto } from './dto/projection-query.dto';
 
@@ -175,7 +176,8 @@ export class ReportsService {
     private readonly goals: GoalsService,
   ) {}
 
-  async cashflow(user: AuthUser, from?: Date, to?: Date): Promise<CashflowResponse> {
+  async cashflow(user: AuthUser, from?: string, to?: string): Promise<CashflowResponse> {
+    const range = dayRange(from, to);
     const rows = await this.prisma.$queryRaw<CashflowRow[]>(
       Prisma.sql`
         SELECT to_char(date_trunc('month', t.date), 'YYYY-MM') AS month,
@@ -188,8 +190,8 @@ export class ReportsService {
           AND t.status = 'CONFIRMED'
           AND ${REPORTABLE_SQL}
           AND ${ACTIVE_ACCOUNT_SQL}
-          ${from ? Prisma.sql`AND t.date >= ${from}` : Prisma.empty}
-          ${to ? Prisma.sql`AND t.date <= ${to}` : Prisma.empty}
+          ${range.gte ? Prisma.sql`AND t.date >= ${range.gte}` : Prisma.empty}
+          ${range.lt ? Prisma.sql`AND t.date < ${range.lt}` : Prisma.empty}
         GROUP BY month
         ORDER BY month
       `,
@@ -203,8 +205,8 @@ export class ReportsService {
     const income = rows.reduce((acc, row) => acc.plus(row.income), new Prisma.Decimal(0));
     const expense = rows.reduce((acc, row) => acc.plus(row.expense), new Prisma.Decimal(0));
     return {
-      from: from ? from.toISOString() : null,
-      to: to ? to.toISOString() : null,
+      from: from ?? null,
+      to: to ?? null,
       income: income.toString(),
       expense: expense.toString(),
       net: income.minus(expense).toString(),
@@ -212,7 +214,11 @@ export class ReportsService {
     };
   }
 
-  async expensesByCategory(user: AuthUser, from?: Date, to?: Date): Promise<CategoryExpenseRow[]> {
+  async expensesByCategory(
+    user: AuthUser,
+    from?: string,
+    to?: string,
+  ): Promise<CategoryExpenseRow[]> {
     const groups = await this.prisma.transaction.groupBy({
       by: ['categoryId'],
       where: this.expenseWhere(user, from, to),
@@ -237,7 +243,11 @@ export class ReportsService {
       .sort((a, b) => Number(b.total) - Number(a.total));
   }
 
-  async expensesByEnvelope(user: AuthUser, from?: Date, to?: Date): Promise<EnvelopeExpenseRow[]> {
+  async expensesByEnvelope(
+    user: AuthUser,
+    from?: string,
+    to?: string,
+  ): Promise<EnvelopeExpenseRow[]> {
     const groups = await this.prisma.transaction.groupBy({
       by: ['envelopeId'],
       where: this.expenseWhere(user, from, to),
@@ -262,7 +272,8 @@ export class ReportsService {
       .sort((a, b) => Number(b.total) - Number(a.total));
   }
 
-  async paymentMethods(user: AuthUser, from?: Date, to?: Date): Promise<PaymentMethodRow[]> {
+  async paymentMethods(user: AuthUser, from?: string, to?: string): Promise<PaymentMethodRow[]> {
+    const range = dayRange(from, to);
     const rows = await this.prisma.$queryRaw<
       Array<{ method: string; income: Prisma.Decimal; expense: Prisma.Decimal; count: number }>
     >(
@@ -276,8 +287,8 @@ export class ReportsService {
           AND "deletedAt" IS NULL
           AND status = 'CONFIRMED'
           AND ${REPORTABLE_SQL}
-          ${from ? Prisma.sql`AND date >= ${from}` : Prisma.empty}
-          ${to ? Prisma.sql`AND date <= ${to}` : Prisma.empty}
+          ${range.gte ? Prisma.sql`AND date >= ${range.gte}` : Prisma.empty}
+          ${range.lt ? Prisma.sql`AND date < ${range.lt}` : Prisma.empty}
         GROUP BY "paymentMethod"
         ORDER BY expense DESC, income DESC
       `,
@@ -297,8 +308,8 @@ export class ReportsService {
   async accountStatement(
     user: AuthUser,
     accountId: string,
-    from?: Date,
-    to?: Date,
+    from?: string,
+    to?: string,
   ): Promise<AccountStatement> {
     const account = await this.prisma.account.findFirst({
       where: { id: accountId, familyId: user.familyId },
@@ -347,7 +358,7 @@ export class ReportsService {
           where: {
             ...baseWhere,
             type: TransactionType.INCOME,
-            date: { lt: from },
+            date: { lt: dayRange(from).gte },
           },
           _sum: { amount: true },
         }),
@@ -355,7 +366,7 @@ export class ReportsService {
           where: {
             ...baseWhere,
             type: TransactionType.EXPENSE,
-            date: { lt: from },
+            date: { lt: dayRange(from).gte },
           },
           _sum: { amount: true },
         }),
@@ -368,8 +379,8 @@ export class ReportsService {
     const expenseValue = expense._sum.amount ?? new Prisma.Decimal(0);
     return {
       account,
-      from: from ? from.toISOString() : null,
-      to: to ? to.toISOString() : null,
+      from: from ?? null,
+      to: to ?? null,
       openingBalance: openingBalance.toString(),
       closingBalance: openingBalance.plus(incomeValue).minus(expenseValue).toString(),
       income: incomeValue.toString(),
@@ -386,7 +397,7 @@ export class ReportsService {
     };
   }
 
-  async anomalies(user: AuthUser, from?: Date, to?: Date): Promise<AnomalyRow[]> {
+  async anomalies(user: AuthUser, from?: string, to?: string): Promise<AnomalyRow[]> {
     const transactions = await this.prisma.transaction.findMany({
       where: {
         familyId: user.familyId,
@@ -861,7 +872,7 @@ export class ReportsService {
     return 'warning';
   }
 
-  private expenseWhere(user: AuthUser, from?: Date, to?: Date): Prisma.TransactionWhereInput {
+  private expenseWhere(user: AuthUser, from?: string, to?: string): Prisma.TransactionWhereInput {
     return {
       familyId: user.familyId,
       deletedAt: null,
@@ -872,11 +883,9 @@ export class ReportsService {
     };
   }
 
-  private dateFilter(from?: Date, to?: Date): Prisma.TransactionWhereInput {
-    const date: Prisma.DateTimeFilter = {
-      ...(from ? { gte: from } : {}),
-      ...(to ? { lte: to } : {}),
-    };
+  /** Período por dias inteiros (`from` e `to` inclusivos), ver `dayRange`. */
+  private dateFilter(from?: string, to?: string): Prisma.TransactionWhereInput {
+    const date = dayRange(from, to);
     return Object.keys(date).length > 0 ? { date } : {};
   }
 }

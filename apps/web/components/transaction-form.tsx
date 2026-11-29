@@ -9,7 +9,12 @@ import {
   type FamilyMember,
   type IncomeSourceRecord,
 } from '@/lib/api';
-import { paymentMethodLabel, statusLabel, transactionTypeLabel } from '@/lib/format';
+import {
+  paymentMethodLabel,
+  statusLabel,
+  todayLocalISODate,
+  transactionTypeLabel,
+} from '@/lib/format';
 import { Button, Card, ErrorBox, Field, Input, Select } from './ui';
 
 const PAYMENT_METHODS = ['PIX', 'BOLETO', 'CREDIT_CARD', 'DEBIT_CARD', 'TRANSFER', 'CASH', 'OTHER'];
@@ -51,7 +56,7 @@ export function TransactionForm({
     categoryId: '',
     incomeSourceId: '',
     memberId: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: todayLocalISODate(),
   });
   const [installments, setInstallments] = useState('');
   const [error, setError] = useState<string | null>(null);

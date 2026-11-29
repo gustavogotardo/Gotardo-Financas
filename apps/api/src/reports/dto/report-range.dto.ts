@@ -1,14 +1,14 @@
-import { Type } from 'class-transformer';
-import { IsDate, IsOptional } from 'class-validator';
+import { IsOptional } from 'class-validator';
+import { IsIsoDay, IsNotBeforeDay } from '../../common/iso-day.validators';
 
+/** Período de relatório: dias `AAAA-MM-DD`, os dois inclusivos (ver `dayRange`). */
 export class ReportRangeDto {
   @IsOptional()
-  @Type(() => Date)
-  @IsDate()
-  from?: Date;
+  @IsIsoDay()
+  from?: string;
 
   @IsOptional()
-  @Type(() => Date)
-  @IsDate()
-  to?: Date;
+  @IsIsoDay()
+  @IsNotBeforeDay('from')
+  to?: string;
 }

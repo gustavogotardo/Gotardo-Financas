@@ -1,5 +1,6 @@
 import { PaymentMethod, TransactionType } from '@gotardo/db';
 import { normalizeDescription, typeFromAmount, unsignedAmount, type ParsedTransaction } from './types';
+import { isoDayInAppTimezone } from '../../common/calendar-date';
 
 const TRNTYPE_TO_TYPE: Record<string, TransactionType> = {
   CREDIT: TransactionType.INCOME,
@@ -77,7 +78,7 @@ function extract(block: string, tag: string): string | undefined {
 function parseOfxDate(raw: string): string {
   const match = raw.match(/^(\d{4})(\d{2})(\d{2})/);
   if (!match) {
-    return new Date().toISOString().slice(0, 10);
+    return isoDayInAppTimezone(new Date());
   }
   return `${match[1]}-${match[2]}-${match[3]}`;
 }
@@ -101,7 +102,7 @@ export function parseOfx(content: string): ParsedTransaction[] {
     const description = normalizeDescription(descriptionFromMemo(rawText)) || 'Importação';
     const type = (trntype && TRNTYPE_TO_TYPE[trntype]) || typeFromAmount(amount);
     transactions.push({
-      date: rawDate ? parseOfxDate(rawDate) : new Date().toISOString().slice(0, 10),
+      date: rawDate ? parseOfxDate(rawDate) : isoDayInAppTimezone(new Date()),
       description,
       amount: unsignedAmount(amount),
       type,

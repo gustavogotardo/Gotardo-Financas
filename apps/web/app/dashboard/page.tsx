@@ -32,9 +32,10 @@ function monthLabel(month: Date): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function inRange(txDate: string, from: Date, to: Date): boolean {
-  const date = new Date(txDate);
-  return date >= from && date <= to;
+/** A data da transação é um dia de calendário (gravado às 12:00 UTC): compara só o dia. */
+function inRange(txDate: string, from: string, to: string): boolean {
+  const day = txDate.slice(0, 10);
+  return day >= from && day <= to;
 }
 
 export default function DashboardPage() {
@@ -61,12 +62,9 @@ export default function DashboardPage() {
   }, [loading, user, router]);
 
   const range = monthRange(month);
-  const rangeStart = useMemo(() => new Date(`${range.from}T00:00:00`), [range.from]);
-  const rangeEnd = useMemo(() => new Date(`${range.to}T23:59:59.999`), [range.to]);
-
   const monthTransactions = useMemo(
-    () => (data?.transactions ?? []).filter((tx) => inRange(tx.date, rangeStart, rangeEnd)),
-    [data, rangeStart, rangeEnd],
+    () => (data?.transactions ?? []).filter((tx) => inRange(tx.date, range.from, range.to)),
+    [data, range.from, range.to],
   );
 
   const pendingCount = useMemo(

@@ -1,4 +1,5 @@
-import { Transform, Type } from 'class-transformer';
+import { Transform } from 'class-transformer';
+import { toTransactionDate } from '../../common/calendar-date';
 import {
   IsDate,
   IsEnum,
@@ -65,8 +66,9 @@ export class CreateTransactionDto {
   @IsPositive()
   amount!: number;
 
+  /** Dia da transação: `AAAA-MM-DD`, ou data/hora (vale o dia em Brasília). Gravada às 12:00 UTC. */
   @IsOptional()
-  @Type(() => Date)
+  @Transform(({ value }) => toTransactionDate(value))
   @IsDate()
   date?: Date;
 

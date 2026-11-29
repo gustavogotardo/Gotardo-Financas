@@ -17,6 +17,7 @@ import type { AdjustBalanceDto } from './dto/adjust-balance.dto';
 import type { CreateAccountDto } from './dto/create-account.dto';
 import type { UpdateAccountDto } from './dto/update-account.dto';
 import { invoiceDates } from './invoice-dates';
+import { todayAsTransactionDate } from '../common/calendar-date';
 
 export type AccountRecord = Prisma.AccountGetPayload<true>;
 
@@ -135,7 +136,7 @@ export class AccountsService {
       type: signedAmount.isNegative() ? TransactionType.EXPENSE : TransactionType.INCOME,
       status: TransactionStatus.CONFIRMED,
       source: TransactionSource.ADJUSTMENT,
-      date: new Date(),
+      date: todayAsTransactionDate(),
     };
   }
 

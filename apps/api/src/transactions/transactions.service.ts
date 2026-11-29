@@ -9,6 +9,7 @@ import { Prisma, TransactionSource, TransactionStatus, TransactionType } from '@
 import { PrismaService } from '../prisma/prisma.module';
 import { CategorySuggesterService } from '../ml/category-suggester.service';
 import { addMonthsUtc } from '../common/date-utils';
+import { dayRange, todayAsTransactionDate } from '../common/calendar-date';
 import type { AuthUser } from '../common/auth-user';
 import type { CreateTransactionDto } from './dto/create-transaction.dto';
 import type { UpdateTransactionDto } from './dto/update-transaction.dto';
@@ -48,10 +49,7 @@ export class TransactionsService {
   ): Promise<{ items: TransactionRecord[]; nextCursor: string | null }> {
     const limit = query.limit ?? DEFAULT_TRANSACTIONS_LIMIT;
     const after = query.cursor ? decodeTransactionCursor(query.cursor) : null;
-    const date: Prisma.DateTimeFilter = {
-      ...(query.from ? { gte: query.from } : {}),
-      ...(query.to ? { lte: query.to } : {}),
-    };
+    const date = dayRange(query.from, query.to);
     const rows = await this.prisma.transaction.findMany({
       where: {
         familyId: user.familyId,
@@ -116,7 +114,7 @@ export class TransactionsService {
           status,
           source: dto.source ?? TransactionSource.MANUAL,
           paymentMethod: dto.paymentMethod,
-          date: dto.date ?? new Date(),
+          date: dto.date ?? todayAsTransactionDate(),
         },
         include: TX_INCLUDE,
       });
@@ -140,7 +138,7 @@ export class TransactionsService {
   ): Promise<TransactionRecord> {
     const total = dto.installments!;
     const amounts = this.splitAmount(dto.amount, total);
-    const baseDate = dto.date ?? new Date();
+    const baseDate = dto.date ?? todayAsTransactionDate();
     const type = dto.type ?? TransactionType.EXPENSE;
     const installmentGroupId = randomUUID();
 

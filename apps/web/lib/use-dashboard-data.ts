@@ -66,13 +66,8 @@ export function useDashboardData(
   const load = useCallback(async () => {
     setError(null);
     const range = monthRange(month);
-    // Transações só do mês exibido, com os mesmos limites (meia-noite a
-    // 23:59:59.999 no fuso do navegador) que a página usa para filtrar.
-    const transactionsQuery = new URLSearchParams({
-      from: new Date(`${range.from}T00:00:00`).toISOString(),
-      to: new Date(`${range.to}T23:59:59.999`).toISOString(),
-      limit: '500',
-    });
+    // Transações só do mês exibido: dias inteiros, como nos relatórios.
+    const transactionsQuery = new URLSearchParams({ from: range.from, to: range.to, limit: '500' });
     try {
       const accounts = await apiFetch<AccountRecord[]>('/api/v1/accounts');
       const accountId = statementAccountId || accounts[0]?.id || '';
