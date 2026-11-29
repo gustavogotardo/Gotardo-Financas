@@ -37,7 +37,7 @@ help:
 	@echo ""
 	@echo "Produção on-prem (compose.prod.yaml — precisa de .env):"
 	@echo "  prod-up       sobe a stack completa em produção (build + up)"
-	@echo "  prod-up-local sobe a stack com TLS interno (teste sem DNS público)"
+	@echo "  prod-up-local sobe a stack em HTTP puro (alfa sem certificado, Caddyfile.local)"
 	@echo "  prod-build    constrói as imagens de produção"
 	@echo "  prod-down     para a stack (mantém os volumes)"
 	@echo "  prod-down-volumes  para e apaga os dados de produção"

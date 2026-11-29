@@ -1,6 +1,13 @@
-import { ConflictException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  type OnModuleInit,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { INSECURE_COOKIE_WARNING, isInsecureCookie } from './refresh-cookie';
 import * as argon2 from 'argon2';
 import { Prisma, type User } from '@gotardo/db';
 import { PrismaService } from '../prisma/prisma.module';
@@ -42,7 +49,7 @@ const PUBLIC_USER_SELECT = {
 } as const;
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
@@ -50,6 +57,13 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
   ) {}
+
+  /** Avisa na subida quando o cookie de sessão sai sem Secure em produção. */
+  onModuleInit(): void {
+    if (this.config.get<string>('NODE_ENV') === 'production' && isInsecureCookie(this.config)) {
+      this.logger.warn(INSECURE_COOKIE_WARNING);
+    }
+  }
 
   async register(dto: RegisterDto): Promise<IssuedSession> {
     const email = dto.email.toLowerCase();

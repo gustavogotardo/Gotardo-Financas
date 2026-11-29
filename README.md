@@ -136,6 +136,11 @@ make prod-backup            # backup manual (ver "Backup e restauração" abaixo
 
 - HTTPS automático via Let's Encrypt para o domínio em `DOMAIN`; para rede
   interna, adicione `tls internal` em `deploy/caddy/Caddyfile`.
+- **Alfa em HTTP puro** (`make prod-up-local`, sem certificado): o navegador descarta o
+  cookie de sessão `Secure`, e todos teriam de entrar de novo a cada 15 minutos. Ponha
+  `AUTH_COOKIE_INSECURE=true` no `.env`; só o `compose.prod.local.yaml` a repassa à API, que
+  avisa no log ao subir ("cookie de sessão sem Secure"). Em HTTP, senha e token já trafegam
+  abertos, então isso não piora a alfa. Tire a variável quando a alfa tiver HTTPS.
 - Migrações aplicadas no start da API (`prisma migrate deploy`); o `import-worker`
   só sobe depois da API saudável.
 - Importações: a API só enfileira (`IMPORT_WORKER=external`); o `import-worker`

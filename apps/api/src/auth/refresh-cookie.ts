@@ -10,13 +10,20 @@ import type { ConfigService } from '@nestjs/config';
 export const REFRESH_COOKIE = 'gotardo_refresh';
 export const REFRESH_COOKIE_PATH = '/api/v1/auth';
 
+export const INSECURE_COOKIE_WARNING = 'cookie de sessão sem Secure: use só na alfa em HTTP';
+
 /**
- * `Secure` sempre em produção. Fora dela, `AUTH_COOKIE_INSECURE=true` permite
- * desligá-lo (HTTP sem localhost em dev).
+ * `Secure` por padrão. `AUTH_COOKIE_INSECURE=true` o desliga, inclusive em
+ * produção: é a ponte da alfa em HTTP puro, onde o navegador descartaria um
+ * cookie Secure. Em produção, só o compose.prod.local.yaml repassa a variável à
+ * API; ela sai quando a alfa tiver HTTPS.
  */
+export function isInsecureCookie(config: ConfigService): boolean {
+  return config.get<string>('AUTH_COOKIE_INSECURE') === 'true';
+}
+
 function isSecure(config: ConfigService): boolean {
-  const production = config.get<string>('NODE_ENV') === 'production';
-  return production || config.get<string>('AUTH_COOKIE_INSECURE') !== 'true';
+  return !isInsecureCookie(config);
 }
 
 export function refreshCookieOptions(config: ConfigService, maxAgeMs: number): CookieOptions {

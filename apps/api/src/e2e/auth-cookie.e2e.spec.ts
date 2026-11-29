@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { PrismaModule, PrismaService } from '../prisma/prisma.module';
 import { AuthModule } from '../auth/auth.module';
 import { RefreshTokenCleanupService } from '../auth/refresh-token-cleanup.service';
+import { AuthService } from '../auth/auth.service';
+import { Logger } from '@nestjs/common';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { randomToken, sha256 } from '../common/tokens';
@@ -173,6 +175,44 @@ describe('Refresh token em cookie (e2e)', () => {
     });
     expect(stored.revokedAt).not.toBeNull();
     expect((await refresh(first)).status).toBe(401);
+  });
+
+  describe('AUTH_COOKIE_INSECURE (ponte da alfa em HTTP)', () => {
+    const saved = { nodeEnv: process.env.NODE_ENV, insecure: process.env.AUTH_COOKIE_INSECURE };
+    afterEach(() => {
+      process.env.NODE_ENV = saved.nodeEnv;
+      if (saved.insecure === undefined) delete process.env.AUTH_COOKIE_INSECURE;
+      else process.env.AUTH_COOKIE_INSECURE = saved.insecure;
+    });
+
+    it('em produção, sem a variável, o cookie sai com Secure', async () => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.AUTH_COOKIE_INSECURE;
+      const { login } = await registerAndLogin('cookie-prod-secure');
+      const attrs = refreshSetCookie(login)!
+        .split(';')
+        .map((part) => part.trim());
+      expect(attrs).toContain('Secure');
+    });
+
+    it('em produção, com a variável, o cookie sai sem Secure e a subida avisa', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.AUTH_COOKIE_INSECURE = 'true';
+      const { login } = await registerAndLogin('cookie-prod-insecure');
+      const attrs = refreshSetCookie(login)!
+        .split(';')
+        .map((part) => part.trim());
+      expect(attrs).not.toContain('Secure');
+      expect(attrs).toEqual(expect.arrayContaining(['HttpOnly', 'SameSite=Strict']));
+
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        app.get(AuthService).onModuleInit();
+        expect(warn).toHaveBeenCalledWith('cookie de sessão sem Secure: use só na alfa em HTTP');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('limpeza diária apaga só os vencidos ou revogados há mais de 30 dias', async () => {
