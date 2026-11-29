@@ -137,3 +137,15 @@ Turborepo tasks (`turbo.json`) build `^build` before `lint`/`typecheck`/`test`, 
 - TypeScript `strict: true` plus `noUncheckedIndexedAccess` (root `tsconfig.base.json`) — indexed array/object access is `T | undefined`, handle it.
 - Prettier: single quotes, semicolons, trailing commas, 100-char width (`.prettierrc.json`). ESLint flat config (`eslint.config.mjs`) extends `typescript-eslint` recommended; unused vars/args must be prefixed `_`.
 - Python services use `ruff` (`E, F, I, W, UP`, line length 100) via `make py-lint`.
+
+## Accepted audit warnings
+Accepted by the user on 2026-11-29 (no `pnpm.overrides`: overriding transitive dependencies breaks easily; Dependabot proposes the updates). These are the high-severity `pnpm audit` advisories left after the NestJS 11 upgrade (audit of 2026-11-28: 16 total, 0 critical, 8 high), none reachable from user data on a request path:
+
+| Package | Path | Why it isn't reachable |
+| --- | --- | --- |
+| brace-expansion (4 advisories) | `exceljs > archiver > glob/readdir-glob > minimatch` | `archiver` only writes XLSX/ZIP; the API only reads XLSX, and the glob patterns are fixed |
+| decode-uri-component | `minio > query-string` | Decodes responses from the internal MinIO, not user input |
+| deepmerge-ts, effect | `@gotardo/db > @prisma/client > prisma > @prisma/config` | Prisma CLI config loading (`migrate deploy` at startup), no external data |
+| source-map-js | `next > postcss` | Web build only |
+
+Anything not in this table (a new advisory, or a known one on a new path) is not accepted: report it and ask.
