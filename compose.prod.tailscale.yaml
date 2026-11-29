@@ -5,7 +5,8 @@ name: gotardo-prod
 #
 # O Tailscale roda no host. O Caddy continua o único proxy, com o
 # deploy/caddy/Caddyfile de produção (HTTPS e HSTS), e pede o certificado do
-# nome .ts.net ao tailscaled do host pelo socket montado aqui. Sem
+# nome .ts.net ao tailscaled do host pelo socket
+# /var/run/tailscale/tailscaled.sock. Sem
 # `tailscale serve` nem Funnel: seriam um segundo proxy (trust proxy = 1 deixaria
 # de valer, e todos dividiriam o IP no limite de tentativas) ou a internet aberta.
 #
@@ -16,7 +17,16 @@ name: gotardo-prod
 # Não repassa AUTH_COOKIE_INSECURE: com HTTPS o cookie de sessão é Secure. A
 # porta 80 continua só para o redirecionamento ao HTTPS.
 
+#
+# Monta o diretório do socket, não o arquivo. O /var/run é apagado a cada boot,
+# e o Docker e o tailscaled sobem em paralelo: montando o arquivo, se o caddy
+# subisse antes de o socket existir, o Docker criaria um diretório no lugar
+# dele, o tailscaled não conseguiria criar o socket e o Tailscale do host
+# pararia (sem acesso ao servidor, nem por SSH). Com o diretório, o tailscaled
+# cria o socket em qualquer ordem de subida, e o socket recriado por um restart
+# dele também aparece no container. O :ro não impede o connect() no socket.
+
 services:
   caddy:
     volumes:
-      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock
+      - /var/run/tailscale:/var/run/tailscale:ro
