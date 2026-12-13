@@ -6,7 +6,7 @@
 # leva só o necessário e roda como o usuário node (uid 1000).
 
 # node:22-alpine
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS base
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS base
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
 WORKDIR /repo
@@ -35,7 +35,7 @@ RUN --mount=type=cache,id=gotardo-pnpm-store,target=/pnpm/store \
     && test ! -e "$(readlink -f node_modules/@gotardo/db)/node_modules"
 
 # node:22-alpine
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS api
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS api
 # O engine do Prisma usa a OpenSSL do sistema.
 RUN apk add --no-cache openssl
 ENV NODE_ENV=production
@@ -52,7 +52,7 @@ EXPOSE 3000
 CMD ["node", "dist/main.js"]
 
 # node:22-alpine
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS web
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0
 WORKDIR /app
 # output: 'standalone' (next.config.mjs): server.js e só os node_modules rastreados.
