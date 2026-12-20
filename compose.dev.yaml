@@ -6,7 +6,7 @@ name: gotardo-dev
 
 services:
   postgres:
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d # 16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93 # 16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gotardo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gotardo}
@@ -56,7 +56,7 @@ services:
     restart: unless-stopped
 
   minio-init:
-    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z@sha256:13d9d56bbcf9d8cf95876f9b14047cbe3c2d64a44a0db6dee87192eb42659d3f
     depends_on:
       minio:
         condition: service_healthy
